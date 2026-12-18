@@ -2,7 +2,6 @@
 name: git-solve
 description: Apply GRIP's convergence/RSI substrate to its own operational git workflows. Three domains — branch reconciliation (a stale/divergent feature branch vs main), tree reconciliation (a divergent main/HEAD tree that is both behind origin/main and ahead with superseded local commits), and worktree reconciliation (a set of linked worktrees + live daemons + other sessions' uncommitted work) — each resolved safely, verifiably, replayably. The generic shape — "GRIP solves a GRIP operational problem with its own kernel" — extends to other workflow classes later.
 status: Active
-effort: medium
 version: 0.4.0
 triggers:
   - "/git-solve"

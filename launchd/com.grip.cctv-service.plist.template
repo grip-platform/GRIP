@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- GRIP CCTV's service (lib/cctv/service.py): the live view on 127.0.0.1:2288, the encrypted upload,
+         the alerts and the storage limits. `grip-cctv install` replaces __GRIP_DIR__ with the checkout the
+         code runs from, __CLAUDE_DIR__ with GRIP's own folder (its venv, settings and logs), __LOG_DIR__ and
+         __HOME__, XML-escaped, and loads it into the GUI session beside the capture app. The two folders differ
+         when the code runs from a dedicated checkout of main, which the shared tree must not be: launchd would
+         run whatever branch another session left checked out (rules/shared-tree-is-not-canonical.md). -->
+    <key>Label</key>
+    <string>com.grip.cctv-service</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__GRIP_DIR__/bin/grip-cctv</string>
+        <string>service</string>
+    </array>
+
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <!-- Interactive means no disk throttle: the upload reads every new segment as it appears. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>5</integer>
+
+    <key>WorkingDirectory</key>
+    <string>__HOME__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>CLAUDE_DIR</key>
+        <string>__CLAUDE_DIR__</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__LOG_DIR__/cctv-service.log</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG_DIR__/cctv-service.log</string>
+</dict>
+</plist>

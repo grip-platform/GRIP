@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# grip-meeting-minds -- /meeting-minds, GRIP's planning council (ultrathink++).
+#
+# Thin wrapper: lib/meeting_minds.py does the work, and commands/meeting-minds.md
+# is the procedure. GRIP's own records ground the question, an advisor sharpens
+# it, four minds from four vendors (Fable 5.2, GPT-6 Astra, Gemini 4 Carbon and
+# Kimi K3.1 Pro) answer and test each other, a judge from another vendor picks
+# the strongest, and the meeting is sealed as a council record.
+#
+# Usage:
+#   grip-meeting-minds [--json] [--minds fable,astra,carbon,kimi] [--rounds 1|2]
+#                      [--quorum N] [--ground | --no-ground] [--context-file FILE]
+#                      <question...>
+#
+# Exit codes: 0 judged and sealed; 2 refused (fewer minds than the quorum, or no
+# vendor-disjoint judge); 3 sealed, but no judge returned a verdict; 64 a bad request.
+#
+# -P keeps the current directory off sys.path, for the reason bin/grip-ultrathink
+# gives: with it every module comes from THIS checkout.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/bin/grip-py" -P -m lib.meeting_minds "$@"

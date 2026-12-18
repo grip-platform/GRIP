@@ -2,7 +2,6 @@
 name: principles-criterion
 description: Measure DRY/KISS/CC/BIG-O/SOLID/GRASP/YAGNI/YSH as convergence signals. Maps each design principle to a computable metric. Powers the Principled Codebase convergence loop.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /principles

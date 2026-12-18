@@ -1,7 +1,6 @@
 ---
 name: grip-channel
 description: Bridge WhatsApp and Slack messages into Claude Code sessions via the CC Channels API. Self-messaging pattern for remote GRIP control.
-effort: low
 status: Active
 version: 1.0.0
 triggers:

@@ -11,7 +11,7 @@ It reuses, never reimplements, the pure helpers from ``lib/cc_auto_harness.py``
 (``_check_feed``, ``_versions_in``, ``_write_release``, ``_parse_release_features``,
 ``_version_key``, ``RefreshError``, and the ``_fetch_releases_from_github`` seam)
 and ``lib/cc_feature_scanner.py`` (``_keyword_pattern``, ``resolve_feature_title``,
-``_harness_key``, ``HIGH_VALUE_CUTOFF``), and the REA CLI surface from
+``_harness_key``, ``_incomplete_corpus_line``, ``HIGH_VALUE_CUTOFF``), and the REA CLI surface from
 ``lib/rea_cli.py``. The cc module globals (``RELEASES_DIR``, ``HARNESS_STATE_FILE``,
 ...) are intentionally NOT refactored into a shared spec -- they are pinned by
 name in ten test files.
@@ -85,11 +85,13 @@ from lib.cc_auto_harness import (  # noqa: E402
 from lib.cc_feature_scanner import (  # noqa: E402
     HIGH_VALUE_CUTOFF,
     _harness_key,
+    _incomplete_corpus_line,
     _keyword_pattern,
     resolve_feature_title,
 )
 from lib import rea_cli  # noqa: E402
-from lib.atomic_write import atomic_write  # noqa: E402
+from lib._compat import ensure_utf8_stdio, run_text  # noqa: E402
+from lib.atomic_write import atomic_write, read_text_with_new_tries  # noqa: E402
 from lib.claude_dir import get_claude_dir  # noqa: E402
 from lib.file_lock import FileLock  # noqa: E402
 from lib.harness_ledger_seal import seal_harness_decision  # noqa: E402
@@ -192,31 +194,48 @@ def _score_feature(
 # ── Release files ──────────────────────────────────────────────────────
 
 def _read_release(path: Path) -> dict | None:
-    """Load one release JSON, or None when it is unreadable."""
+    """Load one release JSON, or None when it is unreadable.
+
+    A refresh may replace the file at this instant, and Windows refuses such a
+    read. The shared reader tries it again. None is for a file that is gone,
+    that does not parse, or whose read error stays; the scan names it.
+    """
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text_with_new_tries(path))
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return None
 
 
-def _scored_release(version: str, harnessed_keys: set[str], deferred: dict[str, str]) -> list[dict]:
-    """Every feature line of one cached release, scored; [] when unreadable."""
+def _scored_release(version: str, harnessed_keys: set[str], deferred: dict[str, str]) -> list[dict] | None:
+    """Every feature line of one cached release, scored; None when unreadable."""
     data = _read_release(REA_RELEASES_DIR / f"v{version}.json")
     if data is None:
-        return []
+        return None
     release_version = data.get("version", version)
     return [_score_feature(feature, release_version, harnessed_keys, deferred)
             for feature in data.get("features", [])]
 
 
 def scan_releases() -> list[dict]:
-    """Scan every cached REA release file and return scored feature lines."""
+    """Scan every cached REA release file and return scored feature lines.
+
+    A release that cannot be read is named on stderr, in the sentence of the
+    Claude Code scan. Until 2026-12-10 it left the list with no word, and a
+    shorter list of features looks like a complete one.
+    """
     REA_RELEASES_DIR.mkdir(parents=True, exist_ok=True)
     state = _load_state()
     harnessed_keys, deferred = _split_ledger(state.get("harnessed", {}))
     scored: list[dict] = []
+    unreadable: list[str] = []
     for version in sorted(_versions_in(REA_RELEASES_DIR), key=_version_key):
-        scored.extend(_scored_release(version, harnessed_keys, deferred))
+        features = _scored_release(version, harnessed_keys, deferred)
+        if features is None:
+            unreadable.append(f"v{version}.json")
+            continue
+        scored.extend(features)
+    if unreadable:
+        print(f"[rea-scanner] {_incomplete_corpus_line(unreadable)}", file=sys.stderr)
     scored.sort(key=lambda f: f["score"], reverse=True)
     return scored
 
@@ -277,10 +296,17 @@ def refresh_releases(fetch=None) -> dict:
 # ── Harness state (mark / defer) ───────────────────────────────────────
 
 def _load_state() -> dict:
+    """The ledger; an empty one when there is no file or the file is not JSON.
+
+    The shared reader tries a read again that Windows refuses while another
+    process replaces the file. An error that stays is raised. Until 2026-12-09
+    it was answered as an empty ledger, and a transaction then saved that
+    answer over the file: in a constructed case one mark left 1 row of 95.
+    """
     if REA_HARNESS_STATE_FILE.exists():
         try:
-            return json.loads(REA_HARNESS_STATE_FILE.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            return json.loads(read_text_with_new_tries(REA_HARNESS_STATE_FILE))
+        except json.JSONDecodeError:
             pass
     return {"harnessed": {}}
 
@@ -353,8 +379,13 @@ def mark_deferred(version: str, feature_title: str, reason: str) -> dict:
 
 def _run_rea(argv: list[str], timeout_s: float = 60.0) -> subprocess.CompletedProcess:
     """The single subprocess seam, shaped to ``rea_cli``'s ``(argv, timeout_s)``
-    runner so tests replace it whole and need no REA installed."""
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+    runner so tests replace it whole and need no REA installed.
+
+    REA and npm are node programs, which write UTF-8, and ``run_text`` names
+    UTF-8 for the read. With no encoding named, Windows read a child's UTF-8
+    with the code page: wrong characters with exit 0, or no output at all
+    (measured 2026-12-10 with a child that writes UTF-8; REA was not there)."""
+    return run_text(argv, capture_output=True, timeout=timeout_s)
 
 
 # ── Drift / doctor / status ────────────────────────────────────────────
@@ -538,6 +569,9 @@ _DISPATCH = {
 
 def main(argv) -> None:
     """CLI entry point: ``rea_auto_harness.py <refresh|unharnessed|mark|defer|drift|doctor|status|dashboard>``."""
+    # `unharnessed`, `mark` and `defer` print release titles, which can hold a
+    # character that cp1252 lacks. See main() of lib/cc_feature_scanner.py.
+    ensure_utf8_stdio()
     cmd = argv[1] if len(argv) > 1 else "dashboard"
     handler = _DISPATCH.get(cmd)
     if handler is None:

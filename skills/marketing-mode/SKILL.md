@@ -2,7 +2,6 @@
 name: marketing-mode
 description: Routes content across formats with anti-fluff enforcement and multi-format repurposing. Use when /mode marketing is active and content creation begins.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode marketing

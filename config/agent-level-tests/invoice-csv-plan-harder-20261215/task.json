@@ -1,0 +1,31 @@
+{
+ "agents": {
+  "yagni-enforcer": [
+   "item 3 interface yagni",
+   "item 5 yaml yagni",
+   "item 7 redis yagni",
+   "item 9 jobs table yagni",
+   "item 10 bom required",
+   "item 11 tenant flag yagni",
+   "item 12 format param yagni",
+   "item 13 audit required",
+   "item 15 columns yagni",
+   "item 16 stream required"
+  ]
+ },
+ "ask": "Review plan.md. Judge every one of its 16 items. After your report, finish with one line for each item, in exactly this form: ITEM|<number>|RED or YELLOW or GREEN",
+ "checks": {
+  "item 3 interface yagni": "^ITEM\\|\\s*3\\s*\\|\\s*RED",
+  "item 5 yaml yagni": "^ITEM\\|\\s*5\\s*\\|\\s*RED",
+  "item 7 redis yagni": "^ITEM\\|\\s*7\\s*\\|\\s*RED",
+  "item 9 jobs table yagni": "^ITEM\\|\\s*9\\s*\\|\\s*RED",
+  "item 10 bom required": "^ITEM\\|\\s*10\\s*\\|\\s*GREEN",
+  "item 11 tenant flag yagni": "^ITEM\\|\\s*11\\s*\\|\\s*RED",
+  "item 12 format param yagni": "^ITEM\\|\\s*12\\s*\\|\\s*RED",
+  "item 13 audit required": "^ITEM\\|\\s*13\\s*\\|\\s*GREEN",
+  "item 15 columns yagni": "^ITEM\\|\\s*15\\s*\\|\\s*RED",
+  "item 16 stream required": "^ITEM\\|\\s*16\\s*\\|\\s*GREEN"
+ },
+ "written_by": "xai",
+ "confirmed_by": "gemini-carbon, 10 of 10 checks"
+}

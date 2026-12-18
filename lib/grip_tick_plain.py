@@ -11,6 +11,10 @@ words, and a finding this module cannot read is shown with its own text. The fin
 and the tick's log do not change: only the words the operator reads do. V>> asked for this on
 2026-11-24, of the old digest: "This means nothing to me on WhatsApp".
 
+An idea list is described from its round card (``lib/ultraideate_cards.py``) when the tick looked
+one up: who started it, what it is about and its top ideas as labelled excerpts. V>> asked on
+2026-12-04 for messages that say what the ideas are. A list with no card says so.
+
 Pure: no I/O, no clock and no model.
 """
 from __future__ import annotations
@@ -20,16 +24,19 @@ from typing import Callable, Dict, Iterable, List, Optional, Protocol, Sequence,
 
 
 class FindingLike(Protocol):
-    """What the renderer reads of a ``grip_tick.Finding``."""
+    """What the renderer reads of a ``grip_tick.Finding``. ``detail`` is read with ``getattr``, so an
+    object without it renders as one with ``detail=None``."""
 
     key: str
     check: str
     text: str
     age_s: Optional[float]
+    detail: Optional[dict]
 
 
 # The most urgent kind first; a kind this list does not name comes last, in the order it was found.
-ORDER = ("error", "hitl", "fleet", "launchd", "spend", "cert", "grant", "hypotheses", "act", "dogfood", "ideation")
+ORDER = ("error", "hitl", "fleet", "launchd", "spend", "cert", "grant", "hypotheses", "act", "dogfood", "ideation",
+         "ideation-expired", "grip-ideas")
 
 # The jobs a signed permission lets the tick do by itself (lib/tick_grant.py KNOWN_ACTS), in plain words.
 ACTS = {
@@ -55,6 +62,15 @@ REASONS = {
 # Idea-list ids on one line of the ideation block: five ids with their hours stay under the 25 words of a sentence.
 IDS_PER_LINE = 5
 
+# How many idea lists besides the newest a report or a reminder names with what they are about. The rest
+# are named by id and age, so nothing is dropped; the daily check-up names every one with its about line.
+OTHER_ROUNDS = 5
+
+# What a message says for an idea list whose round card is missing.
+NO_DETAILS = "no details were recorded for this round"
+
+IDEATION_ACTION = "To clear one, record your pick in a session with /ultraideate picks."
+
 # A stack-dogfood place whose name says nothing to a reader, with what it means.
 PLACES = {"tree": "tree (the shared GRIP folder is not on main and up to date)"}
 
@@ -66,6 +82,7 @@ _SPEND = re.compile(r"^weekly spend \((.*)\) crossed (\d+%) \(now (\d+%)\)$")
 _GRANT = re.compile(r"^grant file (\S+) failed verification \((.*)\)$")
 _ERROR = re.compile(r"^check (\S+) failed \((\S+)\)$")
 _IDEA = re.compile(r"^ideation shortlist (\S+) has waited (\d+) h for a pick$")
+_GRIP = re.compile(r"^GRIP worked on idea list (\S+) \((.*)\)$")
 _MISSING = re.compile(r"^(\S+): (\d+) cell\(s\) not installed \((.*)\)$")
 _AGENT_PREFIX = re.compile(r"^com\.[^.]+\.")
 
@@ -247,23 +264,187 @@ def _dogfood(fs: List[FindingLike]) -> List[str]:
                    "The nightly stack check looks again. A GRIP session can fix them with /stack-dogfood.")
 
 
-def _ideation(fs: List[FindingLike]) -> List[str]:
-    """One summary for every idea list: the oldest and newest wait, then each id with its hours, five to a line."""
-    found = [m for m in (_IDEA.match(f.text) for f in fs) if m]
-    lines = [f"*{_count(len(fs), 'idea list waits for your pick', 'idea lists wait for your pick')}*"]
+def _ideation_heading(n: int) -> str:
+    return f"*{_count(n, 'idea list waits for your pick', 'idea lists wait for your pick')}*"
+
+
+def _id_lines(rounds: Sequence[Tuple[str, int]]) -> List[str]:
+    """Each idea list's id with its hours, five to a ``- `` line."""
+    return ["- " + ", ".join(f"{run_id} ({h} h)" for run_id, h in rounds[i:i + IDS_PER_LINE])
+            for i in range(0, len(rounds), IDS_PER_LINE)]
+
+
+def _ideation_by_id(fs: List[FindingLike]) -> List[str]:
+    """One summary for every idea list when no round card was looked for: the oldest and newest wait,
+    then each id with its hours, five to a line."""
+    found = [(m[1], int(m[2])) for m in (_IDEA.match(f.text) for f in fs) if m]
+    lines = [_ideation_heading(len(fs))]
     if found:
-        hours = [int(m[2]) for m in found]
+        hours = [h for _, h in found]
         lines.append(_ages(len(found), max(hours), min(hours)))
-        lines += ["- " + ", ".join(f"{m[1]} ({m[2]} h)" for m in found[i:i + IDS_PER_LINE])
-                  for i in range(0, len(found), IDS_PER_LINE)]
+        lines += _id_lines(found)
     lines += [f"- {f.text}" for f in fs if not _IDEA.match(f.text)]
-    return lines + ["", "To clear one, record your pick in a session with /ultraideate picks."]
+    return lines + ["", IDEATION_ACTION]
 
 
 def _ages(n: int, oldest: int, newest: int) -> str:
     if n == 1:
         return f"It comes from /ultraideate and has waited {_hours(oldest)}."
     return f"They come from /ultraideate. The oldest has waited {_hours(oldest)}, the newest {_hours(newest)}."
+
+
+def _detail(f: FindingLike) -> Optional[dict]:
+    return getattr(f, "detail", None)
+
+
+def _who(origin: str) -> str:
+    """Who started an idea list, in plain words, or "" when its card does not say."""
+    product = origin.split(":", 1)[1] if origin.startswith("stack-dogfood:") else ""
+    if product:
+        return f"GRIP's nightly {product.upper()} check"
+    return "your session" if origin == "session" else ""
+
+
+def _about(d: dict) -> str:
+    """What an idea list is about, in one phrase: its about line, else its first idea, else why not."""
+    if not d:
+        return NO_DETAILS
+    if d.get("topic_recorded") and d.get("about"):
+        return str(d["about"])
+    top = d.get("top") or []
+    if not top:
+        return "the topic was not recorded"
+    which = "one of its top ideas" if d.get("shown_order") == "shuffled" else "its top idea"
+    return f"the topic was not recorded; {which}: {top[0]['excerpt']} (excerpt)"
+
+
+def _rounds(fs: List[FindingLike]) -> Tuple[List[Tuple[str, int, dict]], List[FindingLike]]:
+    """(run id, hours, card detail) for every idea list, newest first, and the findings whose text this
+    module cannot read."""
+    parsed = [(m, f) for m, f in ((_IDEA.match(f.text), f) for f in fs)]
+    rounds = [(m[1], int(m[2]), _detail(f) or {}) for m, f in parsed if m]
+    return sorted(rounds, key=lambda r: r[1]), [f for m, f in parsed if not m]
+
+
+def _round_line(run_id: str, hours: int, d: dict) -> str:
+    who = _who(str(d.get("origin") or ""))
+    return f"{run_id} ({hours} h{', ' + who if who else ''}): {_about(d)}"
+
+
+def _round_in_full(run_id: str, hours: int, d: dict) -> List[str]:
+    """The newest idea list: who started it, its wait, what it is about and its top ideas, numbered.
+
+    A shuffled round's ideas keep the order the operator saw them in, and the message says so, never
+    Jev's rank."""
+    who = _who(str(d.get("origin") or ""))
+    lines = [f"The newest is {run_id}{', from ' + who if who else ''}. It has waited {_hours(hours)}."]
+    if not d:
+        return lines + [f"{NO_DETAILS[:1].upper()}{NO_DETAILS[1:]}."]
+    recorded = d.get("topic_recorded") and d.get("about")
+    lines.append(f"About: {d['about']}" if recorded else "About: the topic was not recorded.")
+    top = d.get("top") or []
+    if len(top) == 1:
+        lines.append("Its top idea, as an excerpt:")
+    elif top:
+        order = "in the order you saw them" if d.get("shown_order") == "shuffled" else "in Jev's order"
+        lines.append(f"Its top {len(top)} ideas, {order}, as excerpts:")
+    return lines + [f"{n}. {t['id']}: {t['excerpt']}" for n, t in enumerate(top, 1)]
+
+
+def _ideation(fs: List[FindingLike]) -> List[str]:
+    """The idea lists in a report or a reminder. With round cards: the newest in full, up to
+    OTHER_ROUNDS more with what they are about, and the rest by id and age. Without: ``_ideation_by_id``."""
+    if all(_detail(f) is None for f in fs):
+        return _ideation_by_id(fs)
+    rounds, odd = _rounds(fs)
+    lines = [_ideation_heading(len(fs))]
+    if rounds:
+        lines += _round_in_full(*rounds[0])
+        others, rest = rounds[1:1 + OTHER_ROUNDS], rounds[1 + OTHER_ROUNDS:]
+        if others:
+            lines += ["Other idea lists:"] + [f"- {_round_line(*r)}" for r in others]
+        if rest:
+            lines += [f"And {len(rest)} more:"] + _id_lines([(r[0], r[1]) for r in rest])
+    lines += [f"- {f.text}" for f in odd]
+    return lines + ["", IDEATION_ACTION]
+
+
+def _ideation_daily(fs: List[FindingLike]) -> List[str]:
+    """The idea lists in the daily check-up: one line for every open list with what it is about.
+    Without round cards: ``_ideation_by_id``."""
+    if all(_detail(f) is None for f in fs):
+        return _ideation_by_id(fs)
+    rounds, odd = _rounds(fs)
+    lines = [_ideation_heading(len(fs))]
+    if rounds:
+        hours = [r[1] for r in rounds]
+        lines.append(_ages(len(rounds), max(hours), min(hours)))
+        lines += [f"- {_round_line(*r)}" for r in rounds]
+    lines += [f"- {f.text}" for f in odd]
+    return lines + ["", IDEATION_ACTION]
+
+
+def _result(outcome: dict) -> str:
+    """What came of GRIP's work on an idea list, in one plain sentence."""
+    action, gate, reason = outcome.get("action"), outcome.get("gate"), outcome.get("reason")
+    if action == "opened-draft-pr":
+        return "It opened a draft pull request" + (f": {outcome['pr']}" if outcome.get("pr") else ".")
+    if action == "no-change":
+        return "It changed nothing, because the agent found no safe fix."
+    if action == "blocked" and gate:
+        return _sentence(f"It stopped at the {gate} check" + (f": {reason}" if reason else ""))
+    return "Its result was not recorded."
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def _picked(outcome: dict, top: Sequence[dict]) -> str:
+    """Which ideas GRIP took, with each one's excerpt where the card holds it."""
+    ids = outcome.get("picked_ids") or []
+    if not ids:
+        return "GRIP did not record which idea it took."
+    excerpts = {str(t.get("id")): t.get("excerpt") for t in top}
+    named = [f"{i} ({excerpts[i].rstrip('.')})" if excerpts.get(i) else i for i in ids]
+    return f"GRIP took {', '.join(named)}."
+
+
+def _grip_round(f: FindingLike) -> List[str]:
+    """One idea list GRIP worked on: who started it, its age, what it is about, what GRIP took, the result."""
+    m = _GRIP.match(f.text)
+    if not m:
+        return [f"- {f.text}"]
+    d = _detail(f) or {}
+    who = _who(str(d.get("origin") or ""))
+    hours = f" {round(f.age_s / 3600)} h ago" if f.age_s is not None else ""
+    outcome = d.get("outcome") or {}
+    lines = [f"{m[1]}{', from ' + who if who else ''},{hours or ' at an unrecorded time'}."]
+    if d.get("topic_recorded") and d.get("about"):
+        lines.append(f"About: {d['about']}")
+    return lines + [_picked(outcome, d.get("top") or []), _result(outcome)]
+
+
+def _grip_ideas(fs: List[FindingLike]) -> List[str]:
+    """Idea lists GRIP worked on by itself. Nothing in them waits for the operator, and none is escalated."""
+    lines = [f"*{_count(len(fs), 'idea list GRIP worked on by itself', 'idea lists GRIP worked on by itself')}*"]
+    for n, f in enumerate(fs):
+        lines += ([""] if n else []) + _grip_round(f)
+    return lines + ["", "Nothing here waits for your pick. A GRIP session can show a whole card."]
+
+
+def _ideation_expired(fs: List[FindingLike]) -> List[str]:
+    """Idea lists that expired unpicked (``grip_tick.IDEATION_EXPIRE_S``, V>>'s decision of 2026-12-04): each is
+    named once, whenever the tick first sees it expired, with its age and what it was about, and none is
+    escalated or listed again. Nothing is deleted, and the message says so."""
+    lines = [f"*{_count(len(fs), 'idea list expired', 'idea lists expired')}*",
+             "Nobody picked these in time, so reminders stop listing them:"]
+    for f in fs:
+        run_id = f.key.split(":", 1)[-1]
+        # whole days, never rounded up, so a list just past its limit reads as that limit
+        days = f" ({_count(int(f.age_s // 86400), 'day', 'days')})" if f.age_s is not None else ""
+        lines.append(f"- {run_id}{days}: {_about(getattr(f, 'detail', None) or {})}")
+    return lines + ["", "Nothing is deleted. You can still pick one in a session with /ultraideate picks."]
 
 
 def _other(fs: List[FindingLike]) -> List[str]:
@@ -274,7 +455,10 @@ def _other(fs: List[FindingLike]) -> List[str]:
 GROUPS: Dict[str, Callable[[List[FindingLike]], List[str]]] = {
     "error": _error, "hitl": _hitl, "fleet": _fleet, "launchd": _launchd, "spend": _spend, "cert": _cert,
     "grant": _grant, "hypotheses": _hypotheses, "act": _act, "dogfood": _dogfood, "ideation": _ideation,
+    "ideation-expired": _ideation_expired, "grip-ideas": _grip_ideas,
 }
+# The daily check-up names every open idea list with what it is about.
+DAILY_GROUPS: Dict[str, Callable[[List[FindingLike]], List[str]]] = {**GROUPS, "ideation": _ideation_daily}
 
 
 # ----------------------------------------------------------------------------- the three messages
@@ -288,8 +472,10 @@ def grouped(findings: Sequence[FindingLike]) -> List[Tuple[str, List[FindingLike
     return sorted(groups.items(), key=lambda kv: rank.get(kv[0], len(ORDER)))
 
 
-def _message(head: List[str], findings: Sequence[FindingLike], tail: Sequence[str] = ()) -> str:
-    blocks = [head] + [GROUPS.get(check, _other)(items) for check, items in grouped(findings)]
+def _message(head: List[str], findings: Sequence[FindingLike], tail: Sequence[str] = (),
+             groups: Optional[Dict[str, Callable[[List[FindingLike]], List[str]]]] = None) -> str:
+    groups = GROUPS if groups is None else groups
+    blocks = [head] + [groups.get(check, _other)(items) for check, items in grouped(findings)]
     if tail:
         blocks.append(list(tail))
     return "\n\n".join("\n".join(block) for block in blocks)
@@ -330,4 +516,4 @@ def _grant_lines(grants: Sequence[Tuple[str, dict]]) -> List[str]:
 def daily(findings: Sequence[FindingLike], grants: Sequence[Tuple[str, dict]]) -> str:
     """The daily check-up: every open finding, then every permission in force (hash, entry) from ``active_grants``."""
     head = ["*GRIP daily check-up*", _daily_line(len(findings), len(grants))]
-    return _message(head, findings, _grant_lines(grants))
+    return _message(head, findings, _grant_lines(grants), groups=DAILY_GROUPS)

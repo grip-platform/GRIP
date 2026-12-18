@@ -33,6 +33,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from lib.path_encoding import project_dir  # noqa: E402
+
 LEDGER = _ROOT / "data" / "absorbed-urls.jsonl"
 MIN_CHARS = 200  # below this an extraction is a failed/thin stub, not knowledge
 
@@ -44,11 +46,17 @@ def grip_memory_dir() -> Path:
     MemoryEngine() from a GRIP cwd writes to ~/.hal/memory — the WRONG store,
     invisible to GRIP /recall (verified 2026-05-29: a first backfill landed 22
     files in ~/.hal/memory). We derive GRIP's own project-memory dir from the
-    repo root (same project-key scheme as _default_memory_dir, but rooted at
-    the GRIP install, not HAL) and inject it. Path-portable — no hardcoded home.
+    repo root and inject it. Path-portable — no hardcoded home.
+
+    The folder is the install's project folder below projects/, named by
+    path_encoding.project_dir: the name Claude Code gives that folder, or the
+    pre-2.0 name where only that folder exists. _default_memory_dir uses the
+    same order, rooted at HAL's home (GRIP#6821). The name was made here by
+    hand from '/' and '.' only. For a Windows install that name was the
+    install's whole path, so the join left projects/ and named a stray folder
+    beside the install. A path with a space kept the space.
     """
-    project_key = str(_ROOT).replace("/", "-").replace(".", "-")
-    return _ROOT / "projects" / project_key / "memory"
+    return project_dir(str(_ROOT), _ROOT) / "memory"
 
 
 def load_ledger(path: Path) -> list[dict]:

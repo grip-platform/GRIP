@@ -14,8 +14,8 @@ on two optional keys. ``launch_model`` is pinned through ``lib/model_pin.set_def
 default). ``launch_effort`` is written to ``settings.json`` as both
 ``env.CLAUDE_CODE_EFFORT_LEVEL`` (the env override /effort reports) and
 ``effortLevel``, under the same lock the pin guard uses, only when a value differs.
-A tier whose envelope carries neither key (max, api) changes nothing: the reference
-profile's max and the operator's own pin stand.
+A tier whose envelope carries neither key (max, api) changes nothing: the launcher's
+--effort max (bin/grip) and the operator's own pin stand.
 
 Callers: ``lib/grip_tier.set_tier(..., apply_launch_defaults=True)``, which the
 ``grip-tier`` CLI and the wizard's Step 5.65 pass. Idempotent: a second call on the

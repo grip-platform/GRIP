@@ -2,7 +2,6 @@
 name: meta-rsi-review
 description: Self-review of GRIP PR reviews and suggestions. Enables recursive reasoning about own suggestions to close the RSI loop. Use when /review-my-review invoked or after PR review.
 status: Active
-effort: high
 version: 1.1.0
 triggers:
   - /review-my-review

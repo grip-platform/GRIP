@@ -20,16 +20,23 @@ and ``lib/session_coordinator.py`` both judge a lock's owner from that listing
 (``git_bash_pid_table``). The control server's PID file holds bash's ``$!``, also
 a Git Bash PID, so ``hooks/session-broadcast.py`` judges it the same way
 (``git_bash_pid_alive``, GRIP#8883).
+
+A program that keys a session's state on Claude Code's own PID cannot walk to it
+with ``ps -o`` on Windows. ``cc_pid_from_environment`` gives the PID that the
+environment names. The writer and the reader of a pending quality violation
+(``hooks/quality-posttool-hook.py`` and ``hooks/context-gate-hook.py``) both ask
+it there, so they meet on one file name (part 36 of the Windows repair).
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
-from typing import Iterable
+from typing import Iterable, Mapping
 
 PE_GUI = 2  # the PE Subsystem value of a windowed program, which is never a terminal session
 
@@ -155,6 +162,22 @@ def git_bash_pid_alive(pid: int, *, when_unknown: bool) -> bool:
     if table is None or not started_by_git_bash(table, parent):
         return when_unknown
     return pid_listed(table, pid)
+
+
+def cc_pid_from_environment(environ: Mapping[str, str] | None = None) -> str:
+    """Claude Code's own PID as the environment names it, as text, or "".
+
+    On Windows a program cannot walk to its grandparent with ``ps -o``, because the
+    ``ps`` of Git for Windows has no ``-o``. The key of a session there is
+    GRIP_CC_PID, which GRIP's start-up keeps, else CLAUDE_PID, which Claude Code
+    gives every process it starts. This is the rule of ``grip_windows_cc_pid`` in
+    ``lib/grip-paths.sh``, in Python. Only digits count, because the answer becomes
+    part of a file name and of a search pattern. A 1 is no key: it is the parent
+    that a native program leaves behind for Git Bash.
+    """
+    source = os.environ if environ is None else environ
+    named = source.get("GRIP_CC_PID") or source.get("CLAUDE_PID") or ""
+    return named if re.fullmatch(r"[0-9]+", named) and named != "1" else ""
 
 
 def main(argv: list[str] | None = None) -> int:

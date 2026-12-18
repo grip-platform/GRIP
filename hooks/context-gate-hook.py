@@ -96,10 +96,9 @@ from gates.context_gate import (
     save_state,
     _get_context_gate_summary,
     check_soft_checkpoints as _check_soft_checkpoints_raw,
-    CONTEXT_MAX,
+    reported_window,
+    use_reported_window,
     CONTEXT_IS_EXTENDED,
-    CONTEXT_WARNING,
-    CONTEXT_CRITICAL,
     SOFT_CHECKPOINTS,
     STATE_FILE,
 )
@@ -116,7 +115,7 @@ from gates.approval_manager import (
     actions_requested_by_question,
 )
 from gates.bash_orchestrator import run_bash_gates
-from gates.context_orchestrator import run_context_gate
+from gates.context_orchestrator import path_with_forward_slashes, run_context_gate
 from gates.read_cache_gate import (
     load_read_cache,
     save_read_cache,
@@ -822,10 +821,9 @@ def _clear_grip_ui_state(session_id: str):
 
 
 def check_soft_checkpoints(estimated_tokens: int, state: dict, session_id: str) -> dict | None:
-    """Wrapper that passes transcript_path and allow() to extracted implementation."""
+    """Wrapper that passes allow() to extracted implementation."""
     return _check_soft_checkpoints_raw(
         estimated_tokens, state, session_id,
-        transcript_path=_eval_ctx.get("transcript_path", ""),
         allow_fn=allow,
     )
 
@@ -1067,11 +1065,14 @@ def _approach_target_exempt(tool_name: str, target: str) -> bool:
 
     Fresh-writing directories (plans, drafts, reviews) and brand-new
     file creations are out of scope for the read-first ledger check.
+    The three folders are looked for with this platform's separator read
+    as "/": Claude Code on Windows names a file with backslashes.
     """
+    slashed = path_with_forward_slashes(target)
     if target.endswith(".md") and (
-        "/plans/" in target
-        or "/drafts/" in target
-        or "/reviews/" in target
+        "/plans/" in slashed
+        or "/drafts/" in slashed
+        or "/reviews/" in slashed
     ):
         return True
     if tool_name == "Write" and not os.path.exists(target):
@@ -1182,7 +1183,8 @@ def _gate_r_restricted_docs(ctx: GateContext) -> dict | None:
     if ctx.tool_name not in ("Read", "Glob", "Grep"):
         return None
     check_path = ctx.tool_input.get("file_path") or ctx.tool_input.get("path") or ctx.tool_input.get("pattern", "")
-    if "docs/restricted/" not in check_path and "docs/restricted" not in check_path:
+    slashed = path_with_forward_slashes(check_path)
+    if "docs/restricted/" not in slashed and "docs/restricted" not in slashed:
         return None
 
     if _identity_from_session_file() or _identity_from_env() or _identity_from_facts():
@@ -1312,18 +1314,43 @@ def _gate_n_target_dir(file_path: str) -> str:
     return target_dir
 
 
+def _gate_n_is_the_target(listed: str, target: str) -> bool:
+    """True when a listed workflow file is the target itself: the same file
+    by the filesystem, under the same file name.
+
+    A comparison of the two texts failed on Windows, where git prints the
+    repository's path with forward slashes and the target has backslashes,
+    so the target counted as a second workflow. The filesystem also knows a
+    junction, a short name and the letter case of a drive. The file name must
+    be equal too, so that two workflow files that are hard links to one file
+    stay two. A target that does not exist yet is no listed file. Every doubt
+    answers False, which keeps the bootstrap question on the side of
+    protection."""
+    if os.path.basename(listed) != os.path.basename(target):
+        return False
+    try:
+        return os.path.samefile(listed, target)
+    except (OSError, ValueError):
+        return False
+
+
 def _gate_n_is_workflow_bootstrap(target_dir: str, file_path: str) -> bool:
     """True when the target repo has NO existing workflow file besides the
     target itself — then there is nothing whose triggers a PR branch could
     suppress, the exact carve-out Gate N's deny text has always sanctioned
     (the three 2026-08-06 bootstrap PRs ran their fresh workflows green on
-    their own pull_request events). Fails toward protection on any error."""
+    their own pull_request events). Fails toward protection on any error.
+
+    The path that git prints is read as strict UTF-8, and a path that is not
+    UTF-8 is such an error. With another character in the place of the byte
+    it would name a folder that does not exist, and the empty list of its
+    workflows would read as a bootstrap."""
     import os
     import subprocess
     try:
         repo_root = subprocess.run(
             ["git", "-C", target_dir, "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, timeout=5
+            capture_output=True, text=True, encoding="utf-8", timeout=5
         ).stdout.strip()
         if not repo_root:
             return False
@@ -1332,7 +1359,7 @@ def _gate_n_is_workflow_bootstrap(target_dir: str, file_path: str) -> bool:
         existing = [
             f for f in (os.listdir(wf_dir) if os.path.isdir(wf_dir) else [])
             if f.endswith((".yml", ".yaml"))
-            and os.path.join(wf_dir, f) != target_abs
+            and not _gate_n_is_the_target(os.path.join(wf_dir, f), target_abs)
         ]
         return not existing
     except Exception:
@@ -1355,7 +1382,7 @@ def _gate_n_branch(target_dir: str) -> str:
     try:
         return subprocess.run(
             ["git", "-C", target_dir, "branch", "--show-current"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
         ).stdout.strip()
     except Exception:
         return ""
@@ -1417,7 +1444,7 @@ def _gate_n_is_fork_checkout(target_dir: str) -> bool:
         try:
             return subprocess.run(
                 ["git", "-C", target_dir, *args],
-                capture_output=True, text=True, timeout=5,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             ).stdout.strip()
         except Exception:
             return ""
@@ -1428,7 +1455,7 @@ def _gate_n_is_fork_checkout(target_dir: str) -> bool:
     try:
         probe = subprocess.run(
             ["gh", "repo", "view", "--json", "isFork", "-q", ".isFork"],
-            cwd=target_dir, capture_output=True, text=True, timeout=5,
+            cwd=target_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
         )
     except Exception:
         return False
@@ -1441,7 +1468,8 @@ def _gate_n_workflow(ctx: GateContext) -> dict | None:
     if ctx.tool_name not in ("Write", "Edit"):
         return None
     file_path = ctx.tool_input.get("file_path", "")
-    if "/.github/workflows/" not in file_path and not file_path.startswith(".github/workflows/"):
+    slashed = path_with_forward_slashes(file_path)
+    if "/.github/workflows/" not in slashed and not slashed.startswith(".github/workflows/"):
         return None
 
     target_dir = _gate_n_target_dir(file_path)
@@ -1530,10 +1558,11 @@ def _gate_8_creation(ctx: GateContext) -> dict | None:
     if ctx.tool_name not in ("Write", "Edit"):
         return None
     file_path = ctx.tool_input.get("file_path", "")
+    slashed = path_with_forward_slashes(file_path)
     is_creation_path = (
-        ("/skills/" in file_path and file_path.endswith(".md"))
-        or ("/modes/definitions/" in file_path and file_path.endswith(".yaml"))
-        or ("/agents/" in file_path and file_path.endswith(".md"))
+        ("/skills/" in slashed and file_path.endswith(".md"))
+        or ("/modes/definitions/" in slashed and file_path.endswith(".yaml"))
+        or ("/agents/" in slashed and file_path.endswith(".md"))
     )
     if not is_creation_path:
         return None
@@ -1650,7 +1679,8 @@ def _gate_t_tdd_nudge(ctx: GateContext) -> dict | None:
         return None
 
     # Only check lib/*.py files
-    match = re.search(r'/lib/([^/]+)\.py$', file_path)
+    slashed = path_with_forward_slashes(file_path)
+    match = re.search(r'/lib/([^/]+)\.py$', slashed)
     if not match:
         return None
 
@@ -1660,7 +1690,7 @@ def _gate_t_tdd_nudge(ctx: GateContext) -> dict | None:
         return None
 
     # Check if corresponding test file exists
-    lib_dir = file_path[:file_path.rfind('/lib/')]
+    lib_dir = slashed[:slashed.rfind('/lib/')]
     test_path = f"{lib_dir}/tests/test_{module_name}.py"
 
     if not Path(test_path).exists():
@@ -1702,7 +1732,8 @@ def _gate_u_speculative_pattern(ctx: GateContext) -> dict | None:
     # Skip non-code files
     if file_path.endswith(('.md', '.txt', '.json', '.yaml', '.yml', '.toml', '.cfg')):
         return None
-    if '/skills/' in file_path or '/docs/' in file_path:
+    slashed = path_with_forward_slashes(file_path)
+    if '/skills/' in slashed or '/docs/' in slashed:
         return None
 
     # Check content for speculative patterns
@@ -1746,13 +1777,32 @@ _READ_ONLY_TOOLS = {"Read", "Grep", "Glob", "Bash"}
 _HITL_ESSENTIAL_TOOLS = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
 
 
+def _cc_pid_named_on_windows() -> str:
+    """The PID that the environment names for Claude Code, or "" when it names none."""
+    try:
+        from windows_processes import cc_pid_from_environment
+        return cc_pid_from_environment()
+    except Exception:
+        return ""
+
+
 def _get_cc_pid_for_gate():
-    """Derive Claude Code PID for session-scoped state (same as PostToolUse writer)."""
+    """Derive Claude Code PID for session-scoped state (same as PostToolUse writer).
+
+    On Windows the walk gives nothing, since Git's ps has no -o, and the answer was this
+    process's own PID, so a violation that the writer stored was never found. There the
+    key is the PID that the environment names, as in the writer's _get_cc_pid. With no
+    such PID the old answer stays.
+    """
+    if sys.platform == "win32":
+        named = _cc_pid_named_on_windows()
+        if named:
+            return named
     try:
         import subprocess as _sp
         ppid = os.getppid()
         result = _sp.run(["ps", "-o", "ppid=", "-p", str(ppid)],
-                         capture_output=True, text=True, timeout=1)
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1)
         cc_pid = result.stdout.strip()
         if cc_pid and cc_pid != "1":
             return cc_pid
@@ -1851,7 +1901,8 @@ def _is_test_path(path: str) -> bool:
     ``_iter_violation_files()`` callers; the new shape moves the unlink
     decision to ``_gate_v_violation_enforcement`` where the policy belongs.
     """
-    return bool(path) and ("/test_" in path or "/tests/" in path)
+    slashed = path_with_forward_slashes(path)
+    return bool(path) and ("/test_" in slashed or "/tests/" in slashed)
 
 
 def _load_violation_or_unlink(vf) -> dict | None:
@@ -2331,6 +2382,9 @@ def main():
     input_data = _read_payload()
     if input_data is None:
         return
+    # Claude Code 2.1.345+ names this session's context window in the payload of
+    # every tool hook; the context gate measures against it instead of a guess.
+    use_reported_window(reported_window(input_data))
 
     ctx = GateContext(
         tool_name=input_data.get("tool_name", ""),

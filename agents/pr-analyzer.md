@@ -141,7 +141,7 @@ For PRs modifying `config/default-gates.yaml`:
 ## Related
 
 - `reviewing-contributions` skill - Protocol this implements
-- `pr-workflow` agent - PR creation (complementary)
+- `/create-pr` - PR creation (complementary)
 
 ---
 

@@ -2,7 +2,6 @@
 name: context-extension
 description: Adaptive Context Extension (ACE) - legacy model switching (current Opus defaults to 1M)
 version: 1.1.0
-effort: low
 triggers:
   - /extend-context
   - context pressure

@@ -54,9 +54,13 @@ except ImportError:  # pragma: no cover — cryptography is a hard dep, but defe
 logger = logging.getLogger(__name__)
 
 # Use centralized state manager (GRASP: Pure Fabrication)
+from lib.claude_dir import install_dir
 from lib.state_manager import get_state_manager, CLAUDE_DIR
 
 AUDIT_LOG = CLAUDE_DIR / "logs" / "api-audit.jsonl"
+# The HMAC key that chains this folder's audit log, which stays with CLAUDE_DIR. Demo
+# decision records join the install's chain instead, so they use
+# ``_chain_signing_key_file`` below.
 SIGNING_KEY_FILE = CLAUDE_DIR / "state" / "audit" / "audit-signing-key"
 CHAIN_STATE_FILE = get_state_manager().path("audit-chain-state")
 CHAIN_LOCK_FILE = get_state_manager().lock_path("audit-chain-state")
@@ -83,8 +87,10 @@ _VERIFY_EXCLUDED_FIELDS = CHAIN_FIELDS | {"signature", "key_fingerprint", "schem
 
 # Per-tenant Ed25519 key material lives here. PR #10-b wires per-tenant signing;
 # in this PR (#10-a) the directory tree exists but only the explicit Ed25519
-# callers (e.g. test fixtures, future tenant-scoped loggers) touch it.
-_TENANT_KEY_BASE = CLAUDE_DIR / "state" / "audit" / "keys"
+# callers (e.g. test fixtures, future tenant-scoped loggers) touch it. For a linked
+# worktree it is the install's folder, the one lib.aide.key_provisioning.key_base finds
+# keys in, so discovery and signing never disagree.
+_TENANT_KEY_BASE = install_dir(CLAUDE_DIR) / "state" / "audit" / "keys"
 
 
 class SigningScheme(str, Enum):
@@ -139,22 +145,24 @@ class Verdict(str, Enum):
     BROKEN = "broken"
 
 
-def _ensure_signing_key() -> bytes:
+def _ensure_signing_key(key_file: "Optional[Path]" = None) -> bytes:
     """Load the HMAC-SHA256 signing key, creating it exactly once if absent.
 
-    Every caller returns the key that is ON DISK, never one it merely
+    ``key_file`` defaults to ``SIGNING_KEY_FILE``, read at call time so a test's
+    patch applies. Every caller returns the key that is ON DISK, never one it merely
     generated. Several sessions or hooks on a fresh tree used to race here:
     each found no file and wrote its own key with a truncating write, so a
     caller could read the file while it was still empty, or have its key
     replaced by a later writer, and then sign records that never verified
     (GRIP#8379). ``_publish_signing_key`` closes both windows.
     """
-    if not SIGNING_KEY_FILE.exists():
-        _publish_signing_key(os.urandom(32))
-    return SIGNING_KEY_FILE.read_bytes()
+    path = key_file or SIGNING_KEY_FILE
+    if not path.exists():
+        _publish_signing_key(os.urandom(32), path)
+    return path.read_bytes()
 
 
-def _publish_signing_key(key: bytes) -> None:
+def _publish_signing_key(key: bytes, key_file: "Optional[Path]" = None) -> None:
     """Put ``key`` in place only if no key is there yet, and never half-written.
 
     The key is written to a temp file in the same directory, which
@@ -163,19 +171,48 @@ def _publish_signing_key(key: bytes) -> None:
     second writer gets FileExistsError and the first writer's key stands, and
     the final name only ever points at a complete key.
     """
-    SIGNING_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(SIGNING_KEY_FILE.parent), prefix=".signing-key-")
+    path = key_file or SIGNING_KEY_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".signing-key-")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(key)
             fh.flush()
             os.fsync(fh.fileno())
         try:
-            os.link(tmp, str(SIGNING_KEY_FILE))
+            os.link(tmp, str(path))
         except FileExistsError:
             pass  # another caller published first; its key is the key
     finally:
         os.unlink(tmp)
+
+
+def _chain_signing_key_file() -> Path:
+    """The HMAC key that seals demo decision records, which join the install's chain.
+
+    For a linked worktree that is its install's key (``lib.claude_dir.install_dir``),
+    so a record sealed in a worktree verifies from the install. For any other folder
+    it is ``SIGNING_KEY_FILE`` itself, read at call time so a test's patch applies.
+    """
+    install = install_dir(CLAUDE_DIR)
+    if install == CLAUDE_DIR:
+        return SIGNING_KEY_FILE
+    return install / "state" / "audit" / "audit-signing-key"
+
+
+def _chain_verification_keys() -> "list[bytes]":
+    """Every key a demo decision record checked from here may be sealed with.
+
+    The install's key seals new records. A linked worktree that sealed records with
+    its own key before it used the install's must still verify them (Codex on
+    GRIP#10620), so its own key is accepted too. Demo seals are forgeable by design,
+    so a second accepted key changes no guarantee; the dual-signed path is not touched.
+    """
+    chain_key_file = _chain_signing_key_file()
+    keys = [_ensure_signing_key(chain_key_file)]
+    if chain_key_file != SIGNING_KEY_FILE and SIGNING_KEY_FILE.exists():
+        keys.append(SIGNING_KEY_FILE.read_bytes())
+    return keys
 
 
 def _load_chain_state() -> dict:
@@ -309,18 +346,21 @@ def _compute_key_fingerprint(pub_raw_bytes: bytes) -> str:
     return hashlib.sha256(pub_raw_bytes).hexdigest()[:8]
 
 
-def _load_tenant_ed25519_keys(tenant_id):
-    """Load per-tenant Ed25519 priv + pub key + fingerprint.
+def _load_tenant_ed25519_keys(tenant_id, base=None):
+    """Load per-tenant Ed25519 priv + pub key + fingerprint from ``base``.
 
-    Returns ``(priv, pub, fingerprint)`` tuple, or ``None`` if the tenant
-    has not been provisioned (no Keychain entry / no PEM file pair). The
-    caller decides whether to fall back, raise, or degrade.
+    ``base`` defaults to ``_TENANT_KEY_BASE``, read at call time (not bound as a
+    parameter default) so a monkeypatch or a later redirect still applies. Returns
+    ``(priv, pub, fingerprint)`` tuple, or ``None`` if the tenant has not been
+    provisioned there (no Keychain entry / no PEM file pair). The caller decides
+    whether to fall back, raise, or degrade.
     """
     if not tenant_id:
         return None
-    base = _TENANT_KEY_BASE / str(tenant_id)
-    priv_path = base / "signing.key"
-    pub_path = base / "verifying.pub"
+    key_base = base if base is not None else _TENANT_KEY_BASE
+    tenant_base = key_base / str(tenant_id)
+    priv_path = tenant_base / "signing.key"
+    pub_path = tenant_base / "verifying.pub"
     if not (priv_path.exists() and pub_path.exists()):
         return None
     try:
@@ -334,6 +374,22 @@ def _load_tenant_ed25519_keys(tenant_id):
         return priv, pub, _compute_key_fingerprint(pub_raw)
     except Exception:
         return None
+
+
+def _tenant_key_bases():
+    """Every folder this install's Ed25519 verification may load tenant keys from.
+
+    The install's own folder always. A linked worktree that provisioned and signed
+    with its OWN older key, before it followed the install (``install_dir``), must
+    still verify records sealed that way (Codex on GRIP#10620), so its own folder
+    is accepted too — but only when the redirect is actually active here (running
+    from a worktree); an install running as itself never adds its own folder twice.
+    New signatures still use only the install's keys — this widens verification only.
+    """
+    bases = [_TENANT_KEY_BASE]
+    if install_dir(CLAUDE_DIR) != CLAUDE_DIR:
+        bases.append(CLAUDE_DIR / "state" / "audit" / "keys")
+    return bases
 
 
 def _sign_chain_step_hmac(clean_entry: dict, previous_chain_hash: str, sequence: int):
@@ -368,21 +424,33 @@ def _sign_chain_step_ed25519(clean_entry: dict, previous_chain_hash: str, sequen
 
 
 def _verify_entry_ed25519(entry: dict, recomputed_entry_hash: str, tenant_id):
-    """Ed25519-specific verification step. Returns a Verdict."""
+    """Ed25519-specific verification step. Returns a Verdict.
+
+    Tries every base ``_tenant_key_bases()`` names and accepts the one whose
+    ``key_fingerprint`` matches the entry's — a worktree that signed with its own
+    key before it followed the install must still verify (Codex on GRIP#10620).
+    No key found anywhere -> DEGRADED (as before); a key found but none matching
+    the entry's fingerprint, or matching and failing to verify -> BROKEN.
+    """
     sig_hex = entry.get("signature")
     if not sig_hex:
         return Verdict.BROKEN
-    keys = _load_tenant_ed25519_keys(tenant_id)
-    if keys is None:
-        return Verdict.DEGRADED
-    _priv, pub, fingerprint = keys
-    if entry.get("key_fingerprint") != fingerprint:
-        return Verdict.BROKEN
-    try:
-        pub.verify(bytes.fromhex(sig_hex), recomputed_entry_hash.encode())
-        return Verdict.VERIFIED
-    except Exception:
-        return Verdict.BROKEN
+    entry_fp = entry.get("key_fingerprint")
+    loaded_any = False
+    for base in _tenant_key_bases():
+        keys = _load_tenant_ed25519_keys(tenant_id, base=base)
+        if keys is None:
+            continue
+        loaded_any = True
+        _priv, pub, fingerprint = keys
+        if entry_fp != fingerprint:
+            continue
+        try:
+            pub.verify(bytes.fromhex(sig_hex), recomputed_entry_hash.encode())
+            return Verdict.VERIFIED
+        except Exception:
+            return Verdict.BROKEN
+    return Verdict.BROKEN if loaded_any else Verdict.DEGRADED
 
 
 def verify_entry(entry: dict, tenant_id=None):

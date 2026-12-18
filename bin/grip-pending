@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# grip-pending -- show the operator's pending questions: the board (the default),
+# the parked board, or the questions unanswered for over 7 days (GRIP#10202).
+#
+#   grip-pending [board|parked|expired]
+#
+# Reading a board answers nothing. The logic and its --help live in
+# lib/pending_board.py.
+set -euo pipefail
+CLAUDE_DIR="${CLAUDE_DIR:-$HOME/.claude}"
+exec "$CLAUDE_DIR/bin/grip-py" "$CLAUDE_DIR/lib/pending_board.py" "$@"

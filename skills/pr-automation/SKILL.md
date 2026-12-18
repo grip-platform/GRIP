@@ -1,7 +1,6 @@
 ---
 name: pr-automation
 description: Efficient PR creation with gh CLI - automated branch, commit, push, and pr-create. Use when user asks to create PR, open pull request, or invokes /create-pr.
-effort: low
 status: Active
 version: 1.1.0
 triggers:

@@ -2,7 +2,6 @@
 name: gitops
 description: GitOps workflow automation for trunk-based development, branch strategy, release management, and deployment patterns. Use when setting up repositories, planning release strategies, or configuring CI/CD pipelines.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /gitops

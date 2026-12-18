@@ -91,8 +91,40 @@ def canonical_record_hash(record: dict) -> str:
     return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _path_sha256(target: Path) -> str:
+    """``sha256:<hex>`` of the resolved path's STRING — a digest, never the path
+    itself, because decision records can be published and must not carry local
+    folder names."""
+    return "sha256:" + hashlib.sha256(str(target.resolve()).encode("utf-8")).hexdigest()
+
+
+def _snapshot_covers(target: Path, path_sha256: str | None, ledger: str) -> bool:
+    """True iff a recorded snapshot covers the ``target`` file being audited.
+
+    A snapshot carrying ``path_sha256`` covers only the exact file it digests — so
+    a main-checkout snapshot never hides a worktree's own never-sealed entries, even
+    though both ledgers share the same name. An older snapshot (no ``path_sha256``
+    yet) covers only the install's own ledger, which is what it could only ever
+    have been snapshotting before this field existed.
+    """
+    if path_sha256 is not None:
+        return path_sha256 == _path_sha256(target)
+    from lib.claude_dir import install_dir
+    return target.resolve() == (install_dir(_claude_dir()) / LEDGERS[ledger]).resolve()
+
+
 def _claude_dir() -> Path:
     return Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+
+
+def _precog_dir() -> Path:
+    """The chains' folder: for a linked worktree, its install's (``install_dir``).
+
+    Only the chains follow the install. The ledger itself is a tracked file, so
+    ``ledger_path`` keeps the worktree's own copy.
+    """
+    from lib.claude_dir import install_dir
+    return install_dir(_claude_dir()) / "state" / "precog"
 
 
 def _default_context_path() -> Path:
@@ -102,11 +134,11 @@ def _default_context_path() -> Path:
     worktree that sets ``CLAUDE_DIR`` after import would still write the
     original ledger. Resolving here keeps the seal inside the live tree.
     """
-    return _session_path(_claude_dir() / "state" / "precog" / "context.jsonl")
+    return _session_path(_precog_dir() / "context.jsonl")
 
 
 def _default_head_pointer() -> Path:
-    return _session_path(_claude_dir() / "state" / "precog" / "context-HEAD.txt")
+    return _session_path(_precog_dir() / "context-HEAD.txt")
 
 
 def ledger_path(ledger: str) -> Path:
@@ -275,6 +307,7 @@ def snapshot_ledger(ledger: str, path: Path | None = None, *,
         "ledger": ledger,
         "snapshot_of": target.name,
         "file_sha256": "sha256:" + hashlib.sha256(data).hexdigest(),
+        "path_sha256": _path_sha256(target),
         "bytes": len(data),
         "entries": len(entries),
         "deferred": deferred,
@@ -298,21 +331,27 @@ def audit_ledger(ledger: str, path: Path | None = None, *,
 
     This is the falsification check GRIP#7969 names: after sealing, every
     ``mark`` or ``defer`` must leave a key that appears in the IDR ledger.
+    A leaf counts only for the exact record it hashed, because worktrees share
+    one chain: a decision sealed in one checkout must never vouch for a
+    different decision under the same key in another.
     """
     from lib.precog import idr as _idr
 
     target = Path(path) if path is not None else ledger_path(ledger)
     entries = json.loads(target.read_text(encoding="utf-8")).get("harnessed", {})
-    sealed: set[str] = set()
+    seals: set[tuple] = set()
     snapshot_dates: list[str] = []
     for leaf in _idr.read_idr_chain(path=idr_path):
         body = leaf.decision if isinstance(leaf.decision, dict) else {}
         if body.get("ledger") != ledger:
             continue
         if leaf.kind == KIND_DECISION and body.get("key"):
-            sealed.add(body["key"])
+            seals.add((body["key"], body.get("record_sha256")))
         elif leaf.kind == KIND_SNAPSHOT and body.get("taken_at"):
-            snapshot_dates.append(body["taken_at"][:10])
+            if _snapshot_covers(target, body.get("path_sha256"), ledger):
+                snapshot_dates.append(body["taken_at"][:10])
+    sealed = {key for key, entry in entries.items()
+              if (key, canonical_record_hash(entry)) in seals}
     last_snapshot = max(snapshot_dates) if snapshot_dates else None
     unsealed = sorted(
         key for key, entry in entries.items()
@@ -322,7 +361,7 @@ def audit_ledger(ledger: str, path: Path | None = None, *,
     return {
         "ledger": ledger,
         "entries": len(entries),
-        "sealed": len(sealed & set(entries)),
+        "sealed": len(sealed),
         "snapshots": len(snapshot_dates),
         "last_snapshot": last_snapshot,
         "unsealed": unsealed,

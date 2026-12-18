@@ -2,7 +2,6 @@
 name: adding-agora-ci-workflow
 description: Install the AGORA Council PR-review CI workflow into ANY GitHub repository — copy the canonical workflow, wire the five secrets, pin the GRIP+HAL checkouts, and prove it with a green council run on a real PR. Use when a CodeTonight-SA (or any) repo needs the exogenous 3-speaker + Gemini-judge review gate, after an operator ran AGORA by hand and wants it automated. Covers the public-repo fork-PR secrets caveat and the self-reviewing installer PR (dogfood).
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-09-10
 triggers:

@@ -2,7 +2,6 @@
 name: github-actions-setup
 description: Automatically configure GitHub Actions CI/CD workflows for any repository using global templates. Use when setting up a new repository or user invokes /setup-ci.
 status: Active
-effort: medium
 version: 1.1.0
 triggers:
   - /setup-ci

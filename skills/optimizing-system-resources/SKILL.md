@@ -2,7 +2,6 @@
 name: optimizing-system-resources
 description: Automates system resource cleanup including browser tabs, IDE windows, memory optimisation, and process management. Use when system feels slow, RAM is low, or before intensive work sessions.
 status: Active
-effort: high
 version: 1.0.0
 created: 2025-12-31
 triggers:

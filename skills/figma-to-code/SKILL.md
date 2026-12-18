@@ -2,7 +2,6 @@
 name: figma-to-code
 description: Translate Figma designs into production code with 1:1 visual parity. Use when user mentions Figma files, design handoff, or UI implementation from designs.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /figma

@@ -80,8 +80,67 @@ CONTEXT_IS_EXTENDED = _is_extended
 # loop termination at 74% on 1M Opus contexts — V>> 2026-05-12: "for autonomous loops this is
 # the ultimate failure mode". Raised to 85% to maximise InfiniteMachine runway before /compact
 # is signalled. grip-hal overrides these per provider via the same env vars.
-CONTEXT_WARNING = int(os.environ.get("CONTEXT_GATE_WARNING", int(CONTEXT_MAX * 0.50)))
-CONTEXT_CRITICAL = int(os.environ.get("CONTEXT_GATE_CRITICAL", int(CONTEXT_MAX * 0.85)))
+
+
+def _thresholds(context_max: int) -> tuple[int, int]:
+    """(warning, critical) for a window: 50% and 85%, unless the env sets absolute values."""
+    warning = int(os.environ.get("CONTEXT_GATE_WARNING", int(context_max * 0.50)))
+    critical = int(os.environ.get("CONTEXT_GATE_CRITICAL", int(context_max * 0.85)))
+    return warning, critical
+
+
+CONTEXT_WARNING, CONTEXT_CRITICAL = _thresholds(CONTEXT_MAX)
+#: Where CONTEXT_MAX came from: "configured" (CONTEXT_GATE_MAX, the model-state
+#: file, the plan tier or the 1,000,000 default) or "reported" (the size Claude
+#: Code sent with this hook call). The orchestrator writes it into the state file.
+WINDOW_SOURCE = "configured"
+#: The largest window a report may name; anything bigger is a malformed payload.
+_MAX_REPORTED_WINDOW = 100_000_000
+
+
+def _valid_window(size) -> int | None:
+    """``size`` as a whole positive token count up to _MAX_REPORTED_WINDOW, else None.
+
+    A boolean, text, NaN, a fraction, zero or a negative number is no window.
+    JSON may carry a whole number as 200000.0, so a whole float is accepted.
+    """
+    if isinstance(size, bool) or not isinstance(size, (int, float)):
+        return None
+    if isinstance(size, float) and not (math.isfinite(size) and size.is_integer()):
+        return None
+    return int(size) if 0 < size <= _MAX_REPORTED_WINDOW else None
+
+
+def reported_window(payload) -> int | None:
+    """The context window size Claude Code reports to this hook call, or None.
+
+    Since Claude Code 2.1.345, tool, permission and Stop hooks receive
+    ``context_window.context_window_size``: the size of THIS session's window as
+    the harness runs it. A payload without a valid one is no report, so the gate
+    keeps the limits it resolved at import.
+    """
+    window = payload.get("context_window") if isinstance(payload, dict) else None
+    return _valid_window(window.get("context_window_size")) if isinstance(window, dict) else None
+
+
+def use_reported_window(size) -> bool:
+    """Adopt a reported window as this call's CONTEXT_MAX; True when adopted.
+
+    The reported size outranks the model-state file, the plan-tier envelope and
+    the 1,000,000 default, which are estimates of a window the harness now names
+    outright. It never outranks CONTEXT_GATE_MAX, the operator's explicit
+    override, and absolute CONTEXT_GATE_WARNING and CONTEXT_GATE_CRITICAL values
+    still apply. Each hook call is its own process, so the limits set here last
+    for the one call that reported them.
+    """
+    global CONTEXT_MAX, CONTEXT_WARNING, CONTEXT_CRITICAL, WINDOW_SOURCE
+    window = _valid_window(size)
+    if window is None or os.environ.get("CONTEXT_GATE_MAX"):
+        return False
+    CONTEXT_MAX = window
+    CONTEXT_WARNING, CONTEXT_CRITICAL = _thresholds(window)
+    WINDOW_SOURCE = "reported"
+    return True
 
 
 def _env_int(name: str, default: int) -> int:
@@ -127,14 +186,102 @@ def _per_session_native_path(session_id: str) -> Path:
     return _NATIVE_CONTEXT_FILE.with_name(f"cc-native-context-{session_id}.json")
 
 
-def _load_native_payload(path: Path, max_age: int) -> dict | None:
+def _read_json_object(path: Path) -> dict | None:
+    """The JSON object that ``path`` holds, or None. Never raises.
+
+    None stands for a file that is absent, cannot be read, is not JSON, or holds
+    JSON that is not an object. Every caller runs on each tool call, and the hook
+    treats an exception from this module as a crashed security gate: it then
+    refuses every tool but Read, Grep, Glob, AskUserQuestion and edits to gate
+    code. Measured on Windows 11 on 2026-12-08, with the reads that this one
+    replaces: two undecodable bytes raised UnicodeDecodeError, a 5,000-digit
+    integer raised ValueError, and 100,000 nested brackets raised RecursionError.
+    None of the three is a json.JSONDecodeError or an OSError, the only errors
+    those reads named. A file that held ``[]`` or ``null`` gave a value with no
+    ``get``, and the caller raised AttributeError.
+
+    The text is read as UTF-8, which is what atomic_write_json writes. With no
+    encoding named, Windows read it as cp1252, and a sound file that held an A
+    with an acute accent raised UnicodeDecodeError there. A byte-order mark is
+    skipped, as lib/json_utils.py does: Windows PowerShell 5.1 writes one.
+
+    An absent file is the usual case and is not logged. Every other failure gets
+    one log line with the file's name and the kind of error, never the file's text.
+    """
     try:
-        data = json.loads(path.read_text())
-    except Exception:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
         return None
-    if time.time() - data.get("ts", 0) >= max_age:
+    except Exception as error:  # noqa: BLE001 -- no state file is worth a refused tool call
+        _log("WARN", f"{path.name} could not be read as a JSON object: {type(error).__name__}")
         return None
-    native_max = int(data.get("context_max", 0))
+    if not isinstance(data, dict):
+        _log("WARN", f"{path.name} could not be read as a JSON object: it holds {type(data).__name__}")
+        return None
+    return data
+
+
+def _finite_number(value) -> int | float | None:
+    """``value`` when it is a finite number, else None. A bool is no number here.
+
+    A state file is input. json.loads gives NaN and Infinity for those two words,
+    and text, null or a list where a number was written. Each of them raised in a
+    subtraction, in int() or in a comparison (measured 2026-12-08). An integer of
+    400 digits is no finite number either: math.isfinite and every sum with a
+    float raise OverflowError for it.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _percentage_can_be_used(value) -> bool:
+    """True for a finite number whose product with the window size is finite too.
+
+    The gate multiplies the percentage by the window size. A percentage of 1e305
+    is finite, its product with a window of 1,000,000 tokens is not, and the
+    conversion of that product to an int raised OverflowError (measured
+    2026-12-08). Nothing else is asked of a percentage here: a reading of 1,500
+    or of -5 is used as it was before. Whether such a reading deserves trust is
+    a separate question, which this function does not answer.
+    """
+    number = _finite_number(value)
+    return number is not None and math.isfinite(float(number) * CONTEXT_MAX)
+
+
+def _native_reading_is_usable(data: dict, max_age: int) -> bool:
+    """False for a reading that is stale, whose time is no finite number, or whose
+    percentage is present and cannot be used (see _percentage_can_be_used)."""
+    stamp = _finite_number(data.get("ts", 0))
+    if stamp is None or time.time() - stamp >= max_age:
+        return False
+    pct = data.get("pct")
+    return pct is None or _percentage_can_be_used(pct)
+
+
+def _load_native_payload(path: Path, max_age: int) -> dict | None:
+    """The status line's reading in ``path``, or None when it must not be used.
+
+    It must not be used when the file is damaged, when it is older than
+    ``max_age`` seconds, when its time or its window size is no finite number, or
+    when its percentage is present and cannot be used (see
+    _percentage_can_be_used). The caller then estimates from the transcript, as
+    it always did for a stale file.
+    Until 2026-12-08 the time and the window size were used outside the try, so a
+    file that held ``[]``, ``null`` or text in one of those fields raised. A time
+    of NaN or Infinity did not raise: it made a stale reading count as fresh for
+    ever.
+    """
+    data = _read_json_object(path)
+    if data is None or not _native_reading_is_usable(data, max_age):
+        return None
+    native_max = _finite_number(data.get("context_max", 0))
+    if native_max is None:
+        return None
+    native_max = int(native_max)
     if native_max > 0:
         ratio = max(native_max, CONTEXT_MAX) / min(native_max, CONTEXT_MAX)
         if ratio > 2.0:
@@ -382,14 +529,32 @@ def estimate_tokens_from_jsonl(transcript_path: str) -> int:
     return estimate
 
 
+_NUMBER_FIELDS = ("announced_band", "cleanup_started")
+
+
+def _drop_wrong_typed_fields(state: dict) -> dict:
+    """``state`` without each field whose value has the wrong type.
+
+    On the path of a tool call the gate computes with three fields. It compares
+    ``announced_band``, subtracts ``cleanup_started`` from the clock, and tests
+    membership in ``triggered_checkpoints``. Text or null in one of them raised
+    TypeError (measured 2026-12-08). A dropped field reads as its default,
+    because each of those uses is a ``get`` with a default.
+    """
+    for name in _NUMBER_FIELDS:
+        if name in state and _finite_number(state[name]) is None:
+            del state[name]
+    if not isinstance(state.get("triggered_checkpoints", []), list):
+        del state["triggered_checkpoints"]
+    return state
+
+
 def get_state() -> dict:
-    """Load state from file."""
-    if STATE_FILE.exists():
-        try:
-            return json.loads(STATE_FILE.read_text())
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {"warning_issued": False, "session_id": None, "triggered_checkpoints": []}
+    """Load the shared state, or its default. Never raises (see _read_json_object)."""
+    state = _read_json_object(STATE_FILE)
+    if state is None:
+        return {"warning_issued": False, "session_id": None, "triggered_checkpoints": []}
+    return _drop_wrong_typed_fields(state)
 
 
 def save_state(state: dict):
@@ -401,8 +566,19 @@ def save_state(state: dict):
     the DEFAULT — silently resetting warning_issued / triggered_checkpoints. Atomic
     write removes that window. Same data, same gate behaviour; only the write is now
     atomic (AGORA #3462 #1, V>>-approved).
+
+    Never raises. The file is a snapshot for the status line, and the next tool
+    call of any session writes it again, so a write that fails costs one stale
+    reading. On Windows a file that another process has open cannot be replaced:
+    os.replace fails there with PermissionError (WinError 5). This PC recorded
+    that four times between 2026-10-16 and 2026-12-08, each time as a crashed
+    security gate. With the file held open, the hook refused a Bash call
+    (measured 2026-12-08).
     """
-    atomic_write_json(STATE_FILE, state)
+    try:
+        atomic_write_json(STATE_FILE, state)
+    except Exception as error:  # noqa: BLE001 -- a stale snapshot is worth less than the tool call
+        _log("ERROR", f"Context gate state was not saved: {error!r}")
 
 
 def advisory_band(usage_percent: float) -> int:
@@ -436,16 +612,15 @@ def get_session_state(session_id: str | None) -> dict:
     cell entirely: a session only ever reads and writes its own. That also closes
     a read-modify-write race the shared file had, since no two sessions write here.
     The shared STATE_FILE is still written unchanged for the statusline snapshot.
+
+    Never raises (see _read_json_object). A damaged file reads as the default, and
+    the session's next save replaces it. A field of the wrong type reads as its
+    default too (see _drop_wrong_typed_fields).
     """
-    path = _per_session_state_path(session_id)
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-            if isinstance(data, dict):
-                return data
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {"announced_band": -1, "warning_saved": False, "triggered_checkpoints": []}
+    data = _read_json_object(_per_session_state_path(session_id))
+    if data is None:
+        return {"announced_band": -1, "warning_saved": False, "triggered_checkpoints": []}
+    return _drop_wrong_typed_fields(data)
 
 
 def save_session_state(session_id: str | None, state: dict) -> None:
@@ -514,7 +689,7 @@ def _memory_pending_summary() -> str:
             return ""
         memory_path = max(memory_paths, key=lambda p: p.stat().st_mtime)
         pending = []
-        for line in memory_path.read_text().split("\n"):
+        for line in memory_path.read_text(encoding="utf-8", errors="replace").split("\n"):
             status = _scan_line_for_memory_status(line)
             if not status:
                 continue
@@ -533,7 +708,8 @@ def _git_cmd_out(*args) -> str:
     """Run a git command, return stripped stdout. Empty string on timeout/error."""
     try:
         return subprocess.run(
-            ["git", *args], capture_output=True, text=True, timeout=3
+            ["git", *args], capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=3,
         ).stdout.strip()
     except Exception:
         return ""
@@ -565,21 +741,31 @@ def _get_context_gate_summary() -> str:
 
 
 def check_soft_checkpoints(estimated_tokens: int, state: dict, session_id: str,
-                           transcript_path: str = "", allow_fn=None,
-                           save_fn=None) -> dict | None:
-    """Check for soft checkpoint triggers. Non-blocking background saves.
+                           *, allow_fn=None, save_fn=None) -> dict | None:
+    """Mark each soft checkpoint that the session has reached, once. Starts nothing.
+
+    A soft checkpoint is a mark in the context window (`SOFT_CHECKPOINTS`). The
+    first time the session stands at or past one, this records the mark in
+    `state`, writes one log line that names the session, and returns an allow
+    whose message names the mark. One call marks one checkpoint.
+
+    Until 2026-12-08 this also started `python3` with `lib/auto-memory-saver.py`
+    and said "Background save triggered." That file was removed on 2026-03-06
+    (dcc92e559), so from then on the start saved nothing, on any platform. The
+    start was taken out and not repaired: whether a mark should save anything is
+    an open design question, and the message now says only what is true. The
+    transcript path, once the fourth positional argument, went with the start,
+    so the optional arguments are keyword-only: a stale call fails at the call.
 
     Args:
         estimated_tokens: Current estimated token count.
         state: Context gate state dict.
-        session_id: Current session ID.
-        transcript_path: Path to transcript JSONL file.
+        session_id: Current session ID, for the log line.
         allow_fn: The allow() function from the hook (for building responses).
         save_fn: Writer for `state`; defaults to the shared-file `save_state`.
             The orchestrator passes a per-session writer so `triggered_checkpoints`
             cannot be reset by another session -- without it, silencing the repeated
-            advisory would simply expose the same repetition as re-fired checkpoints
-            (each of which also spawns a background save process).
+            advisory would simply expose the same repetition as re-fired checkpoints.
     """
     usage_percent = (estimated_tokens / CONTEXT_MAX) * 100
 
@@ -592,24 +778,13 @@ def check_soft_checkpoints(estimated_tokens: int, state: dict, session_id: str,
             state["triggered_checkpoints"] = triggered_checkpoints
             (save_fn or save_state)(state)
 
-            # Trigger background save via auto-memory-saver (Cortex pattern)
-            try:
-                cmd = [
-                    "python3", str(CLAUDE_DIR / "lib" / "auto-memory-saver.py"),
-                    session_id, "--force",
-                ]
-                if transcript_path:
-                    cmd.extend(["--transcript", transcript_path])
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception as _e:
-                _log("ERROR", f"Soft checkpoint save failed: {_e}")
-
-            _log("CHECKPOINT", f"Soft checkpoint triggered at {threshold}%")
+            _log("CHECKPOINT", f"Soft checkpoint triggered at {threshold}% for session {session_id}")
+            message = f"[SOFT CHECKPOINT {threshold}%] The session is at or past {threshold}% of its context window."
             if allow_fn:
-                return allow_fn(f"[SOFT CHECKPOINT {threshold}%] Background save triggered.")
+                return allow_fn(message)
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "allow",
-            }, "systemMessage": f"[SOFT CHECKPOINT {threshold}%] Background save triggered."}
+            }, "systemMessage": message}
 
     return None

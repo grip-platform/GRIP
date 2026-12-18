@@ -13,10 +13,12 @@ text ever reaches a shell string.
 ```bash
 bin/grip-connect run "add mul(a, b) to lib/calc.py with a test" --file lib/calc.py --accept-open-reads
 bin/grip-connect plan "<task>"          # admit and plan only; nothing is changed
+bin/grip-connect plan --team "<task>"   # v2: plan by module through /meeting-minds; no coder runs
+bin/grip-connect run --team "<task>" --accept-open-reads   # v2: plan, code each module, check, review
 bin/grip-connect roster                  # the seats the role rule picks today, and why others lost
 bin/grip-connect roster --reviewer moonshot/kimi-k3.1-pro   # dictate a seat; R1 to R5 still decide
 bin/grip-connect status                  # recent runs and their outcomes
-bin/grip-connect stop [RUN_ID]           # a running /connect stops within five seconds
+bin/grip-connect stop [RUN_ID]           # a running /connect stops within seconds (see Stop below)
 bin/grip-connect verify RUN_ID           # every artefact against its signed leaf
 bin/mesh room --room connect-<RUN_ID> tail 50   # --room goes before the subcommand
 ```
@@ -87,12 +89,63 @@ planner, coder and reviewer triple and drops one that breaks a rule:
 - **R5:** the seat has no headroom now, or it already failed in this run.
 
 The best surviving triple wins on rank. Billing class breaks a tie: flat-rate first,
-then free, then metered. Today that is Fable 5.2 to plan, Codex (GPT-6 Astra) to
+then free, then metered. `--coder codex-6.3` dictates GPT-6.3 Astra, the second coder
+seat on the same subscription. Today that is Fable 5.2 to plan, Codex (GPT-6 Astra) to
 code and DeepSeek v4 Pro to review. If both Claude seats fail, DeepSeek plans and
 Gemini 4 Carbon reviews. Carbon's seat carries the list price that starts on 1 December
 2026, 4 US dollars in and 20 out per million tokens, so the cost brake never reserves less
 than a call can cost once the price doubles. Its output cap is 32,768 tokens, the floor
 Google's Carbon migration guide gives. A seat that has already served is never replaced.
+
+## Team runs (v2)
+
+V>> decided on 2026-12-13 that /connect v2 splits a task by module, under one contract that
+/meeting-minds writes, and that each module goes to its own text-only coder. `plan --team`
+admits the run as `plan` does. It then sends the task and a 40,000-character context pack,
+both through the shield, to one /meeting-minds meeting (`lib/connect_plan.py`). The
+judge's pick is taken first, and a plan that fails the checks falls to the next mind.
+The conductor then applies the run's own rules to every path the plan names, as `plan`
+does: a path outside `--roots`, a protected, git-crypt or `--hide` path, or a plan it
+cannot read is refused. A passing plan is sealed as the run's `team-plan` step, with the
+paths it names, and `plan --team` stops there.
+
+`run --team` goes on (`lib/connect_team.py`):
+
+1. The planner's contract tests are written first, after the same checks a coder's files
+   get, and sealed as `contract-tests`.
+2. Every module is coded at the same time by its own text-only coder
+   (`lib/connect_coders.py`), one seat each from Fable 5.2, GPT-6 Astra, Gemini 4 Carbon and
+   Kimi K3.1 Pro, never the planning seat. Each prompt goes through the run's redaction
+   shield, and a returned file that copies one of the shield's marks is refused. A coder
+   whose model fails falls down its ladder, and a module whose whole ladder fails ends the
+   run.
+3. The conductor checks every returned file again, then writes them all with the safe
+   writer, and seals the step as `code-<n>`, with hashes and model names, never code.
+4. The v1 check runs unchanged on the whole change: only the plan's files, no credential,
+   no binary, and the contract tests and any test file a module owns fail on the base and
+   pass on a clean checkout of the head.
+5. One reviewer reads the whole diff, quote-gated as in v1. Its company wrote no module,
+   did not write the plan and did not judge the meeting, by the companies that actually
+   served. When no reviewer is left, the run fails.
+6. A failed check or a blocking concern starts one repair round. Every coder reads the
+   check's faults and test output, and a reviewer's concern reaches only the coder whose
+   file it names, at most 8,000 characters in all. A pass is committed on
+   `connect/<RUN_ID>`, with a `Planned-By` trailer for the meeting, a `Coded-By` trailer
+   for each module and a `Reviewed-By` trailer.
+
+Like `run`, `run --team` needs `--accept-open-reads`, because the tests run code a model
+wrote, and the test sandbox does not confine reads.
+
+- The meeting and the coding round run under the run's brakes: a stop marker or a veto
+  abandons them. Calls already sent may still finish, and a metered one may still be
+  billed.
+- Every metered call of a team run, the meeting's, the coders' and the reviewer's, reserves
+  its worst case before it is sent, against the team-run cap (`lib/connect_meter.py`). The
+  `team-plan` and `code-<n>` artefacts list what each step reserved. See the cost brake below.
+- `--planner` and `--coder` are refused on a team run, because the meeting plans and the
+  team codes. `--reviewer` still applies.
+- A plan that gives one file to two modules is refused, even when the planner's own checks
+  let it through.
 
 ## Dictate the seats
 
@@ -123,15 +176,36 @@ rule it breaks, and an address that names nothing is refused with exit code 2.
 
 ## The brakes
 
+- **Cost of a team run.** V>> set a separate cap of 10 US dollars for `run --team` and
+  `plan --team` on 2026-12-14 (`team_run_cap_usd`). Every metered call reserves its worst
+  case against it before it is sent: the meeting's advisor, minds and judge, every coder, and
+  the reviewer. A worst case is reckoned as in v1, at HAL's published list price, and each
+  call is priced by the cap its transport sends: Carbon 32,768 tokens, other council seats
+  8,192, the chat transport 4,000, and the advisor the council's speaker cap. A HAL rung
+  with no cap of its own (Kimi, DeepSeek) sends 32,768 tokens in a team run, so every worst
+  case is a number. The subscription seats, Fable through `claude -p` and Astra through
+  Codex, reserve nothing. A call that would pass the cap, or a metered model with no list
+  price, is refused before it is sent. A coder or a mind then falls to its next rung, and the
+  meeting to its next advisor or judge. Once a call returns, its reservation is settled to
+  what its provider billed, by the token usage the council's and HAL's calls report
+  (`lib/call_usage.py`), so a large run does not fill the cap with worst cases nobody paid.
+  Output is read at the largest of the counts a provider gives, so hidden thinking can only
+  raise a bill. A call with no usage, or a timeout, keeps its worst case. Inside a metered
+  call, a model HAL refuses with `provider_pin_violation` is not sent again through the
+  gateway, so one reservation stands for one paid attempt (GRIP#10881). A full worst case
+  is about 9 US dollars: about 4 for
+  the meeting and about 2.3 for each round of coders. Watch whether the 32,768-token cap cuts
+  off long reasoning: a v1 DeepSeek review needed 64,000.
 - **Cost.** A metered call reserves its worst case before it is sent: the prompt's
   bytes at the input price plus the output cap at the output price. The run's cap is
   1.15 US dollars, so a run with Claude down still reaches Gemini 4 Carbon: DeepSeek
   planning reserves up to 0.33 and Carbon reviewing up to 0.78 (under the earlier cap
   of 0.75, Carbon could never be reserved after DeepSeek, and Grok 4.6 reviewed
   instead). The cap does not fund a repair round's second review on that path; at worst
-  case that needs about 1.89. The reservation stands, because the transports report no token counts. The
-  cap is a worst case, not expected spend: DeepSeek v4 Pro spends its output cap on
-  hidden reasoning before it answers, so its seats carry a 64,000-token cap (a
+  case that needs about 1.89. In a v1 run the reservation stands, because the v1
+  conductor never settles it to the usage the call reported. The cap is a worst case,
+  not expected spend: DeepSeek v4 Pro spends its output cap on hidden reasoning before
+  it answers, so its seats carry a 64,000-token cap (a
   16,384 cap returned no answer for a 13 KB review prompt on 2026-10-05), which is
   0.25 US dollars of output at its peak price. The two live runs of 2026-11-11 reserved
   0.04 US dollars each with the earlier, smaller caps. Amounts here are written in words
@@ -142,7 +216,13 @@ rule it breaks, and an address that names nothing is refused with exit code 2.
   one run. The conductor checks it between steps, every five seconds during every
   seat call and test run, and once more before the commit. It kills the process
   group it started for the coder and the tests. A planner or reviewer call is
-  abandoned instead, because its answer can no longer change anything.
+  abandoned instead, because its answer can no longer change anything. In a team run, the
+  meter also asks before every call of the meeting and the coders. Once a stop or a veto
+  is seen, no further call is sent (GRIP#10685). A `claude -p` or `codex exec` seat
+  already running is ended with its whole process group within five seconds, or ten if
+  it ignores SIGTERM. It takes longer only where a child has left the group, or where
+  nothing collects ended processes. An HTTP call already sent runs to its read timeout
+  (GRIP#10770).
 - **Veto.** `bin/mesh room --room connect-<RUN_ID> veto <seq> "<why>"` stops the
   run. The room can stop a run and never advance one. The conductor reads only
   `veto` rows.

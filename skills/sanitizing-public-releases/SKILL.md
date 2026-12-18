@@ -5,7 +5,6 @@ description: >
   Detects absolute paths, API keys, instance files, and private information.
   Use when preparing cherry-picks to public repo, releasing versions, or reviewing contributions.
 status: Active
-effort: medium
 version: 1.0.0
 generation: 228
 triggers:

@@ -2,7 +2,8 @@
 name: pair-worker
 description: Worker agent for pair-mode that executes tasks under team coordination
 model: sonnet
-effort: max
+effort: high
+effort_reason: "Back to its level before an untested change to max on 2026-04-20."
 tier: 2
 tools:
   - Bash

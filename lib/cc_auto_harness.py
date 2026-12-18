@@ -35,6 +35,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if not sys.path or sys.path[0] != _REPO_ROOT:
     sys.path.insert(0, _REPO_ROOT)
 
+from lib._compat import ensure_utf8_stdio, run_text  # noqa: E402
 from lib.cc_feature_scanner import (  # noqa: E402
     HIGH_VALUE_CUTOFF,
     adjust_score_from_validation,
@@ -86,9 +87,15 @@ def _run_harness_tests(safe_name: str) -> list[str]:
     if not test_file.exists():
         return []
     try:
-        result = subprocess.run(
+        # The child's output goes into the details of the validation. Both ends
+        # name UTF-8: the child through PYTHONIOENCODING, the read through
+        # run_text. With neither named, a session whose shell sets that variable
+        # got "'NoneType' object is not subscriptable" on Windows as the reason
+        # of a failed test whose message held an arrow (measured 2026-12-10).
+        result = run_text(
             [sys.executable, "-m", "pytest", str(test_file), "-x", "-q"],
-            capture_output=True, text=True, timeout=60, cwd=str(CLAUDE_DIR),
+            capture_output=True, timeout=60, cwd=str(CLAUDE_DIR),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
         return [f"Tests failed: {result.stdout[-500:]}"] if result.returncode != 0 else []
     except subprocess.TimeoutExpired:
@@ -400,8 +407,14 @@ def _gh_binary() -> str | None:
 
 
 def _run_gh(argv: list[str]) -> subprocess.CompletedProcess:
-    """The single subprocess seam for the fetch, so tests replace it whole."""
-    return subprocess.run(argv, capture_output=True, text=True, timeout=FETCH_TIMEOUT_S)
+    """The single subprocess seam for the fetch, so tests replace it whole.
+
+    gh writes the feed as UTF-8, and run_text names UTF-8 for the read. With no
+    encoding named, Windows read the feed with the code page: the refresh ended
+    with a TypeError and wrote no file, or it saved release files with wrong
+    characters (measured 2026-12-10 with the real feeds of that day).
+    """
+    return run_text(argv, capture_output=True, timeout=FETCH_TIMEOUT_S)
 
 
 def _proxy_note() -> str:
@@ -540,9 +553,9 @@ def refresh_releases() -> dict:
 def _get_cc_version() -> str:
     """Get installed Claude Code version."""
     try:
-        result = subprocess.run(
+        result = run_text(
             ["claude", "--version"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, timeout=5,
         )
         return result.stdout.strip() if result.returncode == 0 else "unknown"
     except Exception:
@@ -667,6 +680,9 @@ _CLI_COMMANDS = {
 
 def main() -> None:
     """CLI entry point."""
+    # `top`, `assess` and the dashboard print release titles, which can hold a
+    # character that cp1252 lacks. See main() of lib/cc_feature_scanner.py.
+    ensure_utf8_stdio()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "dashboard"
     handler = _CLI_COMMANDS.get(cmd)
     if handler:

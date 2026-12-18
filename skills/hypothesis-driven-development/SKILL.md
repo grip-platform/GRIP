@@ -1,7 +1,6 @@
 ---
 name: hypothesis-driven-development
 description: Every PR registers a falsifiable prediction. Auto-verified at deadline. GRIP as empirical science.
-effort: high
 triggers:
   - PR creation during RSI loops
   - /converge completion

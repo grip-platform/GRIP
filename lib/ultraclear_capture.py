@@ -18,7 +18,8 @@ Design contract (mirrors hooks/focus-cards-hook.py conventions):
     hook passes real UTC at runtime and tests pass a fixed instant.
   * ATOMIC writes — tmp file in the same dir + ``os.replace`` (crash-safe).
   * PURE STDLIB — only json/os/re/sys/tempfile/datetime/pathlib plus the local
-    ultraclear* / claude_dir shims (themselves stdlib-only). No network, no SDK.
+    ultraclear* / claude_dir / path_encoding shims (themselves stdlib-only). No
+    network, no SDK.
 
 The four public functions: `build_turns_from_transcript`, `write_checkpoint`,
 `load_latest_checkpoint`, `should_checkpoint` (+ the `project_slug` helper that
@@ -40,6 +41,7 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 from claude_dir import get_claude_dir  # noqa: E402
+from path_encoding import encode_project_path  # noqa: E402
 from ultraclear import Turn, UltraclearConfig  # noqa: E402
 from ultraclear_session import checkpoint as _uc_checkpoint  # noqa: E402
 
@@ -210,11 +212,14 @@ def build_turns_from_transcript(transcript_path) -> tuple[list[Turn], int]:
 # --------------------------------------------------------------------------
 
 def project_slug(cwd: Optional[str] = None) -> str:
-    """Stable per-project slug from an absolute cwd (defaults to the live cwd),
-    using GRIP's path-encoding convention ``/`` and ``.`` -> ``-`` (matching the
-    ``projects/<slug>`` directory layout)."""
+    """Stable per-project slug from an absolute cwd (defaults to the live cwd): the
+    name Claude Code gives the project's folder under ``projects/``, made by
+    ``path_encoding.encode_project_path``. It holds no slash, backslash or colon, so
+    the ``latest-<slug>`` pointer and the stop hook's ``.throttle-<slug>`` file are
+    each one plain file in ``state/ultraclear/`` on Windows as well (GRIP#6821
+    part 15)."""
     base = cwd if cwd is not None else os.getcwd()
-    return str(base).replace("/", "-").replace(".", "-")
+    return encode_project_path(base)
 
 
 def _state_dir() -> Path:

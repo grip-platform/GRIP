@@ -2,7 +2,6 @@
 name: ability-framework
 description: TOMBSTONE — the ABILITY concept (a persistent, self-improving knowledge substrate, distinct from a static SKILL) is preserved here for cheap re-derivation, but the runtime was never built (N=0). Not active. See revival condition below.
 status: Tombstone
-effort: low
 version: 1.1.0
 ---
 

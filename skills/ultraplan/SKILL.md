@@ -2,7 +2,6 @@
 name: ultraplan
 description: Context-aware planning in a cloud session. Builds a self-contained prompt from this session's context and the task, then launches it with claude --cloud (the default) or as a one-time RemoteTrigger routine.
 command: /ultraplan
-effort: low
 version: 2.0.0
 triggers:
   - /ultraplan

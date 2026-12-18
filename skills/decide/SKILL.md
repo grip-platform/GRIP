@@ -3,7 +3,6 @@ name: decide
 description: Ask Jev (TypeSafe's decision model, via HAL decide) a quick typed yes/no, pick-one or how-much question about a file, diff or log already in hand. Use when a session needs a fast, cheap probability reading on internal text rather than a full reasoning pass. Never for personal, client or secret data; never as the only gate on an action; never for arithmetic or date comparison, which Jev does badly.
 command: decide
 status: active
-effort: low
 version: 1.0.0
 created: 2026-10-12
 user_invocable: true

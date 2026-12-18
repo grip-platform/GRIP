@@ -352,7 +352,8 @@ def _gh_line(args: list[str], cwd: str, deadline: float) -> str | None:
     if timeout <= 0:
         return None
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd)
+        done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, check=False, cwd=cwd)
     except Exception:  # noqa: BLE001 -- timeout, missing binary, anything
         return None
     line = (done.stdout or "").strip().split("\n")[0] if done.returncode == 0 else ""
@@ -454,7 +455,8 @@ def _codex_hold(repo: str, number: int, deadline: float) -> str:
         env["GH_HOST"] = "github.com"
     try:
         done = subprocess.run(["bash", str(MONITOR), "--log", "/dev/null", "--codex-hold", str(number)],
-                              capture_output=True, text=True, timeout=timeout, check=False, env=env)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                              check=False, env=env)
     except Exception:  # noqa: BLE001 -- timeout, missing bash, anything
         return _CODEX_UNREAD
     return done.stdout.strip() if done.returncode == 0 else _CODEX_UNREAD

@@ -296,8 +296,13 @@ An **information gap** is something only he can fill: a fact, a credential, or t
 Even then only the slice that is his goes to him.
 **Commercial** covers pricing, terms, a contract or an invoice.
 The carve-outs are an **authority** step and **danger**, a security, secret or guardrail regression, and the recap says which applies.
-An authority step is a bootstrap-excepted PR, or a merge-machinery PR `bin/grip-pr-monitor` holds whose effect changes merge decisions.
+An authority step is a bootstrap PR, which creates or widens merge authority or your autonomy, or a held merge-machinery PR that changes merge decisions.
 It is also a switch reserved for him, such as `bin/grip-next-step arm`, or the human read of a git-crypt diff AGORA could not see.
+
+A file on the merge-authority list never makes a PR authority-class by itself.
+Judge the PR by its effect.
+When it leaves merge decisions and your own autonomy unchanged, merge it only on the full AGORA-green terms in `CLAUDE.md`.
+Those include a verdict on its current head, the Codex hold and the red-check rule.
 
 Everything else is `(mine)`, and you DO it this turn rather than announce it.
 That covers any other command you can run, a merge the AGORA-green or stuck-loop rule already authorises, and watching a PR to its end.

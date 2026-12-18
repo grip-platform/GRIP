@@ -2,7 +2,6 @@
 name: session-resume
 description: GRIP bridge for session resumption. Enables grip resume latest, grip resume gen:N, and --fresh flags. Maintains continuity across sessions.
 status: Active
-effort: medium
 deprecated: true
 superseded_by: /recall
 version: 1.0.0

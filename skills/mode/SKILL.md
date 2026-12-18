@@ -2,7 +2,6 @@
 name: mode
 description: Switch, list, and manage GRIP operating modes. Supports multi-mode selection (budget-bounded, up to 30). Auto mode uses LLM inference for optimal selection. Use when user invokes /mode, wants to change operating context, or asks about available modes.
 status: Active
-effort: medium
 version: 2.1.0
 triggers:
   - /mode

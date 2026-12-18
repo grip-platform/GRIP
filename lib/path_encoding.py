@@ -28,8 +28,12 @@ USAGE:
     from path_encoding import project_dir
     memory = project_dir(project_path) / "memory"
 
-VERSION: 2.0.0
-DATE: 2026-08-24
+    # The working folder's own project, named from its real path:
+    from path_encoding import project_dir_for_cwd
+    memory = project_dir_for_cwd() / "memory"
+
+VERSION: 2.1.0 (project_dir_for_cwd added)
+DATE: 2026-12-07
 """
 
 from __future__ import annotations
@@ -176,6 +180,46 @@ def project_dir(
         if legacy_path.exists():
             return legacy_path
     return current
+
+
+def project_dir_for_cwd(claude_dir: str | Path | None = None) -> Path:
+    """``project_dir`` for the working folder, named from its real path.
+
+    Claude Code names a project's folder after the real path of the folder in
+    which the session started: a session started inside a link, such as a
+    junction on Windows, is filed under the real folder's name. A process does
+    not always get that real path as its working folder. Measured on Windows 11
+    on 2026-12-07 (GRIP#6821 part 23): Claude Code 2.1.337 gives its hooks the
+    real path, and Git Bash gives it to the programs that it starts, but
+    PowerShell and other Windows programs that start a process inside a
+    junction pass the junction's path. So the real path's folder is taken
+    first. On POSIX the working folder that the system reports holds no link.
+    Each path goes through project_dir as it is, so the look for the older
+    folder name on POSIX and the check of the name stay the same.
+
+    Claude Code keeps an 8.3 short name as it was given (measured on
+    2026-12-02), and os.path.realpath expands it: a session started in a
+    folder given by a short name is filed under the short name. So when no
+    folder holds the real path's name, the folder of the path as given is
+    taken if it exists. When neither exists, the real path's folder is
+    returned.
+
+    Use this, and not project_dir with no path, when a module names the
+    project of the folder that it runs in.
+
+    Args:
+        claude_dir: GRIP install directory (default: resolved via claude_dir shim)
+
+    Returns:
+        Path to the working folder's project directory under ``projects/``
+    """
+    given = os.getcwd()
+    real = os.path.realpath(given)
+    found = project_dir(real, claude_dir)
+    if real == given or found.exists():
+        return found
+    as_given = project_dir(given, claude_dir)
+    return as_given if as_given.exists() else found
 
 
 def decode_project_path(encoded: str) -> str:

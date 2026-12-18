@@ -2,7 +2,6 @@
 name: cowork-bootstrap
 description: Auto-loads GRIP context at Cowork session start. Read this skill first when ~/.claude is mounted in Cowork.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - session start in Cowork with ~/.claude mounted

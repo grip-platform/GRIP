@@ -2,7 +2,6 @@
 name: full-converge
 description: Recursive convergence at every decomposition level. Epic > task > sub-task > atom, each with criterion-based exit gates. The fractal application of converge() across project hierarchies.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - "/full-converge"

@@ -3,7 +3,6 @@ name: mesh
 description: Three-layer Claude Code session mesh — local WebSocket bus, Tailscale cross-machine relay, and presence/locking. Enables real-time inter-session messaging and pair programming across collaborator machines. It is the transport pair-mode runs over when a pair spans two machines or two sessions.
 status: Active
 version: 1.0.0
-effort: low
 triggers:
   - "/mesh"
   - "mesh connect"

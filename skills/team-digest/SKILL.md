@@ -2,7 +2,6 @@
 name: team-digest
 description: Subsumed into /update-team --digest (canonical). Inbound per-member Slack channel-activity digest — each member gets others' messages only (self-excluded) with deep links. Engine unchanged (scripts/daily-team-digest.py); run directly until the --digest router is wired.
 version: 1.0.0
-effort: medium
 category: automation
 status: Subsumed
 triggers:

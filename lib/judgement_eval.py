@@ -62,7 +62,8 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 from claude_dir import get_claude_dir  # noqa: E402
-from holistic_synthesiser import _is_private  # noqa: E402
+from memory_record import is_private  # noqa: E402
+from path_encoding import project_dir  # noqa: E402
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -357,11 +358,17 @@ def rule_paths(root: Path) -> list[Path]:
 def _canonical_slug(claude_dir: Path) -> str:
     """Harness project-dir slug for the install path.
 
-    ``~/.grip`` -> ``-Users-you--grip``. Derived from the resolved install
+    ``~/.grip`` -> ``-Users-you--grip``, and on Windows ``C:~/.grip``
+    or its backslash form -> ``C--Users-you--grip``. Derived from the resolved install
     path rather than hardcoded, per ``rules/path-portability.md``.
+
+    ``path_encoding.project_dir`` gives the name, the one that Claude Code itself
+    gives the install's project folder. A name made by hand from '/' and '.' alone
+    is a full path on Windows, and pathlib then joins it as a folder outside
+    ``projects/`` (GRIP#6821 part 17).
     """
     real = os.path.realpath(str(claude_dir))
-    return real.replace("/", "-").replace(".", "-")
+    return project_dir(real, claude_dir).name
 
 
 def memory_paths(claude_dir: Path | None = None) -> list[Path]:
@@ -388,7 +395,7 @@ def memory_paths(claude_dir: Path | None = None) -> list[Path]:
 
 def _public(paths: list[Path]) -> list[Path]:
     """Drop records marked ``private: true``, which stay out of this tracked corpus as they stay out of the kernel."""
-    return [p for p in paths if not _is_private(p.read_text(encoding="utf-8", errors="replace"))]
+    return [p for p in paths if not is_private(p.read_text(encoding="utf-8", errors="replace"))]
 
 
 def build_corpus(root: Path, claude_dir: Path | None = None

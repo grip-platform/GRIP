@@ -36,6 +36,8 @@ classification lists if its channel changed, and never double-appends the
 CLAUDE.md pointer or duplicates the MEMORY.md line.
 
 Stdlib plus in-tree modules. Path-portable via lib/claude_dir.get_claude_dir().
+Every text file it reads or writes is UTF-8, and every file it writes has LF line
+endings, on Windows too.
 """
 from __future__ import annotations
 
@@ -54,6 +56,35 @@ from asset_counter import count_inventory, fix_capabilities_line, fix_marked_cou
 from claude_dir import get_claude_dir  # noqa: E402
 from lexicon import measure as kern_measure  # noqa: E402
 from lexicon import surfaces as kern_surfaces  # noqa: E402
+from path_encoding import encode_project_path  # noqa: E402
+from file_lock import LockTimeoutError, locked_read_modify_write  # noqa: E402
+
+
+def _insert_pointer(existing: str, slug: str, pointer: str) -> str | None:
+    """``existing`` with ``pointer`` inserted, or ``None`` when ``slug`` is
+    already pointed to (idempotent: re-remembering the same slug is a no-op
+    on the index). Pure, so it is unit-testable without a lock or a disk."""
+    if f"]({slug}.md)" in existing:
+        return None
+    marker = "<!-- GRIP-BRIEF-END -->\n"
+    if marker in existing:
+        head, _, tail = existing.partition(marker)
+        return head + marker + "\n" + pointer + tail.lstrip("\n")
+    return pointer + existing
+
+
+def _update_index(index: Path, slug: str, pointer: str) -> None:
+    """Add ``pointer`` to ``index`` under the lock every MEMORY.md writer shares.
+
+    A slug the index already points to is a success with nothing to change. An index
+    that cannot be read or written is not: the record is on disk by then, and without
+    its pointer no session finds it, so the command says so and fails.
+    """
+    try:
+        locked_read_modify_write(index, lambda existing: _insert_pointer(existing, slug, pointer))
+    except (OSError, LockTimeoutError) as exc:
+        _refuse(f"{slug}.md is written, but {index.name} has no pointer to it: {exc}. "
+                f"Run the same command again when {index.name} can be read and written.")
 
 
 # MEMORY.md is truncated on session load past ~24.4 KiB of characters, and the
@@ -111,16 +142,22 @@ def slugify(text: str) -> str:
 def _resolve_memory_dir(explicit: str | None) -> Path:
     """The GRIP project memory dir, resolved DETERMINISTICALLY.
 
-    Order: explicit --memory-dir > the canonical project-dir slug for THIS install
-    (the harness cwd-slug encoding: the CLAUDE_DIR path with '/' and '.' mapped to
-    '-', per rules/bash-safety.md) > the sole memory dir if exactly one exists >
-    loud fail requiring --memory-dir. This never uses the old 'largest MEMORY.md'
-    heuristic, which a stale large index in an unrelated project would silently win —
-    breaking the every-session guarantee for the intended project (AGORA #4122)."""
+    Order: explicit --memory-dir > the canonical project folder for THIS install >
+    the sole memory dir if exactly one exists > loud fail requiring --memory-dir.
+
+    The canonical folder is named by the shared encoder (lib/path_encoding.py), the
+    way Claude Code names it: each slash, backslash, colon, dot and space of the
+    CLAUDE_DIR path becomes '-'. The hand-made name it replaces kept the drive and
+    the backslashes on Windows, so the name was an absolute path, the join left
+    CLAUDE_DIR, and a stray ~/-grip/memory/MEMORY.md was chosen (GRIP#6821).
+
+    This never uses the old 'largest MEMORY.md' heuristic, which a stale large index
+    in an unrelated project would silently win — breaking the every-session guarantee
+    for the intended project (AGORA #4122)."""
     if explicit:
         return Path(explicit)
     claude_dir = get_claude_dir()
-    slug = str(claude_dir).replace("/", "-").replace(".", "-")
+    slug = encode_project_path(claude_dir)
     canonical = claude_dir / "projects" / slug / "memory"
     if (canonical / "MEMORY.md").exists():
         return canonical
@@ -143,10 +180,10 @@ def annex_path(repo: Path, slug: str) -> Path:
 def write_annex(repo: Path, slug: str, title: str, narrative: str) -> Path:
     path = annex_path(repo, slug)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# {title}: annex\n\n"
-                    f"The narrative behind `rules/{slug}.md`: its origin, incidents and "
-                    "measurements. The rule holds the operative text; nothing here loads "
-                    f"at startup.\n\n{narrative.strip()}\n", encoding="utf-8")
+    _write_text(path, f"# {title}: annex\n\n"
+                f"The narrative behind `rules/{slug}.md`: its origin, incidents and "
+                "measurements. The rule holds the operative text; nothing here loads "
+                f"at startup.\n\n{narrative.strip()}\n")
     return path
 
 
@@ -165,7 +202,7 @@ def write_rule(repo: Path, slug: str, title: str, body: str,
                f"`{ANNEX_DIR}/{slug}.md`.\n")
     if paths:
         doc = _paths_frontmatter(paths) + doc
-    rp.write_text(doc)
+    _write_text(rp, doc)
     return rp
 
 
@@ -202,7 +239,7 @@ def classify_rule(repo: Path, name: str, channel: str, tags: list[str]) -> list[
     changed = []
     new_text = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
     if new_text != text:
-        path.write_text(new_text, encoding="utf-8")
+        _write_text(path, new_text)
         changed.append((path, f"rule listed in {target}, for {', '.join(sorted(set(tags)))}"))
     changed += [(p, "claudeMdExcludes resynced") for p in rules_scope.sync_settings_files(repo, cfg)]
     return changed
@@ -250,18 +287,27 @@ def _insert_in_section(text: str, heading: str, line: str) -> str:
     return "\n".join(lines[:end] + [line] + lines[end:]) + "\n"
 
 
+def _write_text(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` as UTF-8 with LF line endings, on every system.
+
+    Python's defaults differ on Windows: the locale's encoding (cp1252) and CRLF.
+    Everything else reads these files as UTF-8 with LF, so on Windows a pointer's
+    em dash became byte 0x97 and each line gained a CR (GRIP#6821)."""
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def append_claude_pointer(repo: Path, slug: str, title: str, desc: str) -> Path | None:
     cm = repo / "CLAUDE.md"
     if not cm.exists():
         return None
-    text = cm.read_text()
+    text = cm.read_text(encoding="utf-8")
     marker = f"<!-- remember:paramount:{slug} -->"
     # Idempotent on the exact marker (robust to refactors that move the rules/<slug>.md
     # mention) OR a pre-existing rules/<slug>.md reference (back-compat with pointer
     # blocks written before the marker existed).
     if marker in text or f"rules/{slug}.md" in text:
         return None
-    cm.write_text(_insert_in_section(text, LAWS_HEADING, claude_pointer_line(slug, title, desc)))
+    _write_text(cm, _insert_in_section(text, LAWS_HEADING, claude_pointer_line(slug, title, desc)))
     return cm
 
 
@@ -291,20 +337,10 @@ def write_memory(mem_dir: Path, slug: str, title: str, desc: str, body: str,
         "---\n\n"
         f"{body.rstrip()}\n"
     )
-    mf.write_text(fm)
+    _write_text(mf, fm)
     index = mem_dir / "MEMORY.md"
     pointer = _index_pointer(title, slug, desc)
-    if index.exists():
-        lines = index.read_text()
-        if f"]({slug}.md)" not in lines:  # idempotent
-            marker = "<!-- GRIP-BRIEF-END -->\n"
-            if marker in lines:
-                head, _, tail = lines.partition(marker)
-                index.write_text(head + marker + "\n" + pointer + tail.lstrip("\n"))
-            else:
-                index.write_text(pointer + lines)
-    else:
-        index.write_text(pointer)
+    _update_index(index, slug, pointer)
     return mf, index
 
 
@@ -478,7 +514,7 @@ def _check_memory_args(a: argparse.Namespace) -> None:
 
 
 def _remember_rule(a: argparse.Namespace, repo: Path, slug: str, body: str) -> list[str]:
-    narrative = Path(a.narrative_file).read_text() if a.narrative_file else a.narrative
+    narrative = Path(a.narrative_file).read_text(encoding="utf-8") if a.narrative_file else a.narrative
     written = []
     if narrative:
         written.append(f"{write_annex(repo, slug, a.title, narrative)} (narrative annex)")
@@ -505,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
         _check_memory_args(a)
     else:
         _check_rule_args(a, slug, repo)
-    body = Path(a.body_file).read_text() if a.body_file else a.body
+    body = Path(a.body_file).read_text(encoding="utf-8") if a.body_file else a.body
     sizes: list[str] = []
     if a.tier == "memory":
         mf, idx = write_memory(_resolve_memory_dir(a.memory_dir), slug, a.title,

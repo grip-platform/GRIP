@@ -1,357 +1,186 @@
 #!/usr/bin/env python3
 """
-GRIP Setup - Cross-platform hook path resolver.
+GRIP Setup - keeps the commands in settings.json in the plain form, which runs on every platform.
 
-Fixes the Windows ~/$ HOME expansion issue where Claude Code runs hook commands
-directly (not through a shell), so ~ and $HOME remain literal strings.
+Claude Code hands the command of a hook, and the one of the status line, to a shell: `sh -c` on
+macOS and Linux, Git Bash on Windows (code.claude.com/docs/en/hooks and /statusline, read on
+2026-12-17). That shell expands ~ and $HOME, so nothing needs a `bash -c "..."` around it.
+
+In February 2026 Claude Code ran these commands without a shell on Windows, and until December
+2026 this tool put that wrapper on there. Today the wrapper does harm. The outer shell empties a
+variable that a command sets for itself, and GRIP's own settings check finds none of its
+bindings (GRIP#10678). --fix takes it off again, on Windows as on the others.
 
 Usage:
-    python3 grip-setup.py --check       # Verify current settings
-    python3 grip-setup.py --fix         # Auto-fix paths for current platform
-    python3 grip-setup.py --fix --platform windows  # Force Windows mode
-
-The fix for Windows: wrap commands with bash -c "..." so Git Bash handles ~ expansion.
-macOS/Linux: no changes needed (shell expands ~ natively).
+    python3 grip-setup.py --check            # Name the commands that still have the wrapper
+    python3 grip-setup.py --fix              # Take it off
+    python3 grip-setup.py --fix --dry-run    # Show what would change
 """
 
 import argparse
-import copy
+import itertools
 import json
-import os
-import platform
 import re
 import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
 
-# Pattern: command starting with ~ or containing ~/
-TILDE_PATH_RE = re.compile(r"(^|(?<=\s))~/")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from atomic_write import atomic_write  # noqa: E402
 
-# Pattern: command using $HOME
-HOME_VAR_RE = re.compile(r"\$HOME/")
+# A path that only a shell can expand: ~/ at the start or after a blank, or $HOME/.
+SHELL_PATH_RE = re.compile(r"(^|(?<=\s))~/|\$HOME/")
 
-# Already wrapped in bash -c (either single or double quoted).
-# Why wrapping is needed: On Windows, Claude Code invokes hook commands without a
-# shell, so ~ and $HOME remain literal strings. Wrapping in bash -c forces Git Bash
-# to expand paths. macOS/Linux shells expand these natively.
-BASH_WRAP_RE = re.compile(r'^bash\s+-c\s+["\']')
-
-
-def detect_platform(override=None):
-    """Return normalized platform: 'windows', 'macos', or 'linux'."""
-    if override:
-        return override.lower()
-    system = platform.system().lower()
-    if system == "darwin":
-        return "macos"
-    if system == "windows":
-        return "windows"
-    return "linux"
-
-
-def needs_wrapping(command, plat):
-    """Check if a command needs bash -c wrapping for the given platform."""
-    if plat != "windows":
-        return False
-    if BASH_WRAP_RE.match(command):
-        return False
-    if TILDE_PATH_RE.search(command) or HOME_VAR_RE.search(command):
-        return True
-    return False
-
-
-def wrap_command(command):
-    """Wrap a command with bash -c for Windows Git Bash execution.
-
-    Uses double-quote wrapping: bash -c "command".
-    Tilde (~) and $HOME both expand correctly inside bash -c on all platforms.
-
-    Note: settings.json may use single-quote wrapping (bash -c '...') from manual
-    edits. Both styles are valid and handled by unwrap_command().
-    """
-    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
-    return f'bash -c "{escaped}"'
-
-
-def _unwrap_bash_c(command, quote_char):
-    """Extract inner command from a bash -c wrapper with the given quote character.
-
-    Returns the unwrapped command, or None if the pattern doesn't match.
-    Handles escape sequences: backslash-quote -> quote, double-backslash -> backslash.
-    """
-    pattern = rf"^bash\s+-c\s+{re.escape(quote_char)}(.*){re.escape(quote_char)}$"
-    match = re.match(pattern, command, re.DOTALL)
-    if match:
-        inner = match.group(1)
-        escaped_quote = f"\\{quote_char}"
-        return inner.replace(escaped_quote, quote_char).replace("\\\\", "\\")
-    return None
+# A whole command in bash -c "..." or bash -c '...'.
+WRAPPED_RE = re.compile(r"""^bash\s+-c\s+(["'])(.*)\1$""", re.DOTALL)
 
 
 def unwrap_command(command):
-    """Remove bash -c wrapper if present. Returns original command.
+    """The command inside its `bash -c`, or ``command`` itself where taking that off could change it.
 
-    Handles both quoting styles produced by different tools:
-      - bash -c "..."  (wrap_command output / --fix mode)
-      - bash -c '...'  (manual edits, e.g. settings.json with $HOME)
+    In double quotes only this tool's own form counts: a backslash before every backslash and
+    every quote, and nothing else escaped. An escaped $ is somebody's own work. In single quotes
+    all is literal, so there it counts as long as no single quote is inside.
     """
-    for quote_char in ('"', "'"):
-        result = _unwrap_bash_c(command, quote_char)
-        if result is not None:
-            return result
-    return command
-
-
-def transform_command(command, plat):
-    """Transform a hook command for the target platform."""
-    if plat == "windows":
-        if needs_wrapping(command, plat):
-            return wrap_command(command)
+    match = WRAPPED_RE.match(command)
+    if not match:
         return command
-    else:
-        # macOS/Linux: unwrap any bash -c wrappers (restore native form)
-        unwrapped = unwrap_command(command)
-        return unwrapped
+    quote, inner = match.groups()
+    if quote == "'":
+        return command if "'" in inner else inner
+    plain = re.sub(r'\\([\\"])', r"\1", inner)
+    as_written = plain.replace("\\", "\\\\").replace('"', '\\"')
+    return plain if as_written == inner else command
+
+
+def plain_command(command):
+    """``command`` without a wrapper that was only there to expand a path."""
+    inner = unwrap_command(command)
+    return inner if SHELL_PATH_RE.search(inner) else command
 
 
 def find_settings_files():
-    """Find all settings.json files that may contain hooks."""
-    home = Path.home()
-    paths = []
+    """The settings.json of the home folder, and the one of the folder where the tool starts."""
+    found = {Path.home() / ".claude" / "settings.json": None, Path.cwd() / ".claude" / "settings.json": None}
+    return [path for path in found if path.exists()]
 
-    # User-level settings
-    user_settings = home / ".claude" / "settings.json"
-    if user_settings.exists():
-        paths.append(user_settings)
 
-    # Project-level settings in current directory
-    project_settings = Path.cwd() / ".claude" / "settings.json"
-    if project_settings.exists() and project_settings != user_settings:
-        paths.append(project_settings)
-
-    return paths
+def _has_command(entry):
+    return isinstance(entry, dict) and entry.get("type") == "command" and "command" in entry
 
 
 def find_all_hook_commands(settings):
-    """Extract all hook command strings from a settings dict. Returns (path, command) tuples."""
+    """Every command in the settings: where it stands, its event, and the dict that holds it."""
     commands = []
-
-    hooks = settings.get("hooks", {})
-    for event_name, event_groups in hooks.items():
-        if not isinstance(event_groups, list):
-            continue
-        for group in event_groups:
-            hook_list = group.get("hooks", [])
-            for hook in hook_list:
-                if hook.get("type") == "command" and "command" in hook:
-                    commands.append(("hooks", event_name, hook))
-
-    # statusLine command
-    status_line = settings.get("statusLine", {})
-    if isinstance(status_line, dict) and status_line.get("type") == "command":
-        commands.append(("statusLine", None, status_line))
-
+    for event_name, groups in settings.get("hooks", {}).items():
+        if isinstance(groups, list):
+            entries = itertools.chain.from_iterable(
+                group.get("hooks", []) for group in groups if isinstance(group, dict))
+            commands.extend(("hooks", event_name, entry) for entry in filter(_has_command, entries))
+    if _has_command(settings.get("statusLine")):
+        commands.append(("statusLine", None, settings["statusLine"]))
     return commands
 
 
-def check_settings(settings_path, plat):
-    """Check a settings file for path issues. Returns (issues, total_hooks)."""
-    with open(settings_path, "r", encoding="utf-8") as f:
-        settings = json.load(f)
-
+def _wrapped_commands(settings):
+    """One dict for each command that still has the wrapper, and the number of all commands."""
     commands = find_all_hook_commands(settings)
-    issues = []
-
-    for location, event_name, hook in commands:
-        cmd = hook["command"]
-        if plat == "windows" and needs_wrapping(cmd, plat):
-            ctx = f"{location}.{event_name}" if event_name else location
-            issues.append({
-                "context": ctx,
-                "command": cmd,
-                "fix": wrap_command(cmd),
-                "reason": "~ path not expanded on Windows without shell",
-            })
-        elif plat != "windows" and BASH_WRAP_RE.match(cmd):
-            inner = unwrap_command(cmd)
-            if TILDE_PATH_RE.search(inner) or HOME_VAR_RE.search(inner):
-                ctx = f"{location}.{event_name}" if event_name else location
-                issues.append({
-                    "context": ctx,
-                    "command": cmd,
-                    "fix": inner,
-                    "reason": "unnecessary bash -c wrapper on Unix",
-                })
-
-    return issues, len(commands)
+    issues = [{"context": f"{location}.{event_name}" if event_name else location,
+               "command": entry["command"], "fix": plain_command(entry["command"]), "entry": entry}
+              for location, event_name, entry in commands]
+    return [issue for issue in issues if issue["fix"] != issue["command"]], len(commands)
 
 
-def fix_settings(settings_path, plat, dry_run=False):
-    """Fix hook paths in a settings file. Returns (changes_made, backup_path)."""
-    with open(settings_path, "r", encoding="utf-8") as f:
-        settings = json.load(f)
+def check_settings(settings_path):
+    """The commands that still have the wrapper, and the number of all commands."""
+    return _wrapped_commands(json.loads(settings_path.read_text(encoding="utf-8")))
 
-    original = json.dumps(settings)
-    commands = find_all_hook_commands(settings)
-    changes = []
 
-    for location, event_name, hook in commands:
-        old_cmd = hook["command"]
-        new_cmd = transform_command(old_cmd, plat)
-        if new_cmd != old_cmd:
-            ctx = f"{location}.{event_name}" if event_name else location
-            changes.append({
-                "context": ctx,
-                "old": old_cmd,
-                "new": new_cmd,
-            })
-            hook["command"] = new_cmd
-
-    if not changes:
-        return changes, None
-
-    if dry_run:
-        return changes, None
-
-    # Backup before writing
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = settings_path.parent / f"settings.{timestamp}.backup.json"
+def fix_settings(settings_path, dry_run=False):
+    """Take the wrapper off. Returns what changed, and the backup beside the file if one was made."""
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    issues, _total = _wrapped_commands(settings)
+    if dry_run or not issues:
+        return issues, None
+    for issue in issues:
+        issue["entry"]["command"] = issue["fix"]
+    backup_path = settings_path.parent / f"settings.{datetime.now().strftime('%Y%m%d_%H%M%S')}.backup.json"
     shutil.copy2(settings_path, backup_path)
-
-    with open(settings_path, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-
-    return changes, backup_path
+    atomic_write(settings_path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    return issues, backup_path
 
 
-def print_check_report(settings_path, issues, total_hooks, plat):
-    """Print a check report for a settings file."""
-    print(f"\n--- {settings_path} ---")
-    print(f"Platform: {plat}")
-    print(f"Hooks scanned: {total_hooks}")
+def _print_issues(issues):
+    for number, issue in enumerate(issues, 1):
+        print(f"  [{number}] {issue['context']}")
+        print(f"      Is:    {issue['command']}")
+        print(f"      Plain: {issue['fix']}")
 
+
+def run_check(settings_path):
+    """Print what --check found. Returns its exit code."""
+    issues, total = check_settings(settings_path)
     if not issues:
-        print("Status: OK - all hook paths are compatible")
-        return
-
-    print(f"Status: {len(issues)} issue(s) found\n")
-    for i, issue in enumerate(issues, 1):
-        print(f"  [{i}] {issue['context']}")
-        print(f"      Current: {issue['command']}")
-        print(f"      Fix:     {issue['fix']}")
-        print(f"      Reason:  {issue['reason']}")
-        print()
+        print(f"OK: all {total} command(s) are plain.")
+        return 0
+    print(f"{len(issues)} command(s) of {total} have a `bash -c` around them. Claude Code starts a shell "
+          "itself, and the second one can break them. --fix takes it off.")
+    _print_issues(issues)
+    return 1
 
 
-def print_fix_report(settings_path, changes, backup_path):
-    """Print a fix report for a settings file."""
+def run_fix(settings_path, dry_run):
+    """Print what --fix changed, or with ``dry_run`` what it would. Returns its exit code."""
+    issues, backup_path = fix_settings(settings_path, dry_run=dry_run)
+    if not issues:
+        print("No changes needed: all commands are plain.")
+    elif dry_run:
+        print(f"Would take the `bash -c` off {len(issues)} command(s):")
+    else:
+        print(f"Took the `bash -c` off {len(issues)} command(s). Backup: {backup_path}")
+    _print_issues(issues)
+    return 0
+
+
+def run_on(settings_path, work):
+    """``work`` on one file, with its name above. 2 means that the file could not be read or written."""
     print(f"\n--- {settings_path} ---")
+    try:
+        return work(settings_path)
+    except json.JSONDecodeError as exc:
+        print(f"Error: malformed JSON - {exc}", file=sys.stderr)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+    return 2
 
-    if not changes:
-        print("No changes needed.")
-        return
 
-    print(f"Backup: {backup_path}")
-    print(f"Changes: {len(changes)}\n")
-    for i, change in enumerate(changes, 1):
-        print(f"  [{i}] {change['context']}")
-        print(f"      Was: {change['old']}")
-        print(f"      Now: {change['new']}")
-        print()
+def parse_arguments():
+    parser = argparse.ArgumentParser(description="Keeps the commands in settings.json in the plain form")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", action="store_true", help="Name the commands that have a bash -c around them")
+    group.add_argument("--fix", action="store_true", help="Take it off")
+    parser.add_argument("--dry-run", action="store_true", help="With --fix: show the changes, write nothing")
+    parser.add_argument("--file", type=Path, action="append", help="A settings file, instead of the usual ones")
+    parser.add_argument("--platform", choices=["windows", "macos", "linux"],
+                        help="Changes nothing since December 2026. `grip doctor` still passes it.")
+    return parser.parse_args()
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="GRIP cross-platform hook path resolver"
-    )
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--check", action="store_true", help="Verify current settings")
-    group.add_argument("--fix", action="store_true", help="Auto-fix paths")
-    parser.add_argument(
-        "--platform",
-        choices=["windows", "macos", "linux"],
-        default=None,
-        help="Override platform detection",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Show what would change without writing",
-    )
-    parser.add_argument(
-        "--file",
-        type=str,
-        action="append",
-        default=None,
-        help="Specific settings file(s) to process",
-    )
-
-    args = parser.parse_args()
-    plat = detect_platform(args.platform)
-
-    if args.file:
-        settings_files = [Path(f) for f in args.file]
-        missing = [f for f in settings_files if not f.exists()]
-        if missing:
-            for f in missing:
-                print(f"Error: {f} not found", file=sys.stderr)
-            sys.exit(1)
-    else:
-        settings_files = find_settings_files()
-
+    args = parse_arguments()
+    settings_files = args.file or find_settings_files()
+    missing = [path for path in settings_files if not path.exists()]
+    for path in missing:
+        print(f"Error: {path} not found", file=sys.stderr)
+    if missing:
+        return 1
     if not settings_files:
-        print("No settings.json files found.")
-        print(f"Expected: {Path.home() / '.claude' / 'settings.json'}")
-        sys.exit(1)
-
-    exit_code = 0
-
-    if args.check:
-        for sf in settings_files:
-            try:
-                issues, total = check_settings(sf, plat)
-                print_check_report(sf, issues, total, plat)
-                if issues:
-                    exit_code = 1
-            except json.JSONDecodeError as e:
-                print(f"\n--- {sf} ---")
-                print(f"Error: malformed JSON - {e}", file=sys.stderr)
-                exit_code = 2
-            except Exception as e:
-                print(f"\n--- {sf} ---")
-                print(f"Error: {e}", file=sys.stderr)
-                exit_code = 2
-
-    elif args.fix:
-        for sf in settings_files:
-            try:
-                changes, backup = fix_settings(sf, plat, dry_run=args.dry_run)
-                if args.dry_run:
-                    print(f"\n--- {sf} (dry run) ---")
-                    if not changes:
-                        print("No changes needed.")
-                    else:
-                        print(f"Would make {len(changes)} change(s):")
-                        for i, c in enumerate(changes, 1):
-                            print(f"  [{i}] {c['context']}")
-                            print(f"      Was: {c['old']}")
-                            print(f"      Now: {c['new']}")
-                            print()
-                else:
-                    print_fix_report(sf, changes, backup)
-            except json.JSONDecodeError as e:
-                print(f"\n--- {sf} ---")
-                print(f"Error: malformed JSON - {e}", file=sys.stderr)
-                exit_code = 2
-            except Exception as e:
-                print(f"\n--- {sf} ---")
-                print(f"Error: {e}", file=sys.stderr)
-                exit_code = 2
-
-    sys.exit(exit_code)
+        print(f"No settings.json files found.\nExpected: {Path.home() / '.claude' / 'settings.json'}")
+        return 1
+    work = run_check if args.check else lambda path: run_fix(path, args.dry_run)
+    return max(run_on(path, work) for path in settings_files)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

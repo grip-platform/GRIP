@@ -42,10 +42,12 @@ def _base_head_path() -> Path:
     Reads the environment at CALL time. A module-level constant would freeze
     ``CLAUDE_DIR`` at import and ignore a later override — which under pytest,
     where a conftest autouse fixture redirects it, means writing the pointer
-    into the operator's REAL state instead of the tmp path.
+    into the operator's REAL state instead of the tmp path. A linked worktree
+    resolves to its install's pointer, beside its install's chain.
     """
+    from lib.claude_dir import install_dir
     return (
-        Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+        install_dir(Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude")))
         / "state" / "precog" / "idr-HEAD.txt"
     )
 

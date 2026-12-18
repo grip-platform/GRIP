@@ -39,6 +39,23 @@ before ``/clear``). The denied set is one command; the resolution is to correct
 the number in the text, which no gate refuses
 (``rules/gate-resolution-escape-hatch.md``, Invariant 1).
 
+Same call (GRIP#8725). A command that starts a test suite and then publishes a
+count is denied whatever the transcript holds, because the number was written
+before the run printed anything: the hook runs before the command does. A run
+is pytest, vitest, jest, ``python -m pytest``, ``npm test``, ``go test``,
+``cargo test``, GRIP's ``bin/grip-test`` and the like, also behind a wrapper
+such as ``rtk``, ``uv run`` or ``sudo -u ci``, but only where the shell would
+run it: a program named inside a quoted message or a heredoc is not a run, and
+neither is ``rg pytest``. A command substitution inside double quotes does run,
+and a function definition does not until it is called. Each count belongs to
+the publishing command its flag follows, so a count published before the run is
+left to the transcript check. This check also reads the Eval trailer of
+``rules/commit-standards.md``, "<pass>/<total> (<pass%>)", because that was the
+origin's exact text: commit 25ef74f12 carried "42/42 (100%)" while the run in
+the same call printed a different count. The transcript check does not read
+that fraction (GRIP#10350). The resolution is two calls, the run and then the
+publish.
+
 Fails open: any error inside the gate allows the command and is logged,
 because a publish gate that crashes must not become a block on every commit.
 """
@@ -229,14 +246,26 @@ def _flag_text(m, command: str, docs: dict, environ, cwd):
     return _file_text(raw, docs, command, environ, cwd)
 
 
+def _positioned_texts(command: str, environ, cwd) -> list:
+    """``[(index, source, text, expands)]`` for every message or body the command
+    publishes. ``index`` is where its flag starts, so a text can be matched to its
+    own publisher. ``expands`` is whether the shell expands it, so a substitution in
+    it runs before that publisher: a double-quoted or bare argument does, a
+    single-quoted one and a file do not."""
+    found = [(m.start(), "argument", _first(m.groups()), m.group(2) is None)
+             for m in _TEXT_FLAG_RE.finditer(command)]
+    docs = heredocs(command)
+    for m in _FILE_FLAG_RE.finditer(command):
+        item = _flag_text(m, command, docs, environ, cwd)
+        if item is not None:
+            found.append((m.start(), *item, False))
+    return found
+
+
 def outbound_texts(command: str, environ=None, cwd=None) -> list:
     """``[(source, text)]`` for every message or body the command publishes."""
     environ = os.environ if environ is None else environ
-    found = [("argument", _first(m.groups())) for m in _TEXT_FLAG_RE.finditer(command)]
-    docs = heredocs(command)
-    files = (_flag_text(m, command, docs, environ, cwd) for m in _FILE_FLAG_RE.finditer(command))
-    found.extend(item for item in files if item is not None)
-    return found
+    return [(source, text) for _, source, text, _ in _positioned_texts(command, environ, cwd)]
 
 
 # -- counts on both sides -------------------------------------------------------
@@ -356,10 +385,290 @@ def override_requested(command: str, environ=None) -> bool:
     return str(environ.get(ENV_OVERRIDE, "")).strip() == "0" or bool(_OVERRIDE_RE.search(command or ""))
 
 
+# -- the same-call shape (GRIP#8725) --------------------------------------------
+
+#: The Eval trailer's measured fraction, "<pass>/<total> (<pass%>)", as
+#: ``rules/commit-standards.md`` gives it ("42/42 (100%)"). Only the same-call
+#: check reads it: the transcript check has no runner word to compare it with
+#: (reading it there too is GRIP#10350).
+_FRACTION_RE = re.compile(r"(?<![\w./-])(\d+)/(\d+)\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)")
+#: An Eval trailer line, the only place a fraction counts as a test result: a ratio
+#: elsewhere ("quorum is 1/2 (50%)") is not one (Codex on GRIP#10348). It may also
+#: follow a literal backslash-n, as in a one-line ``-m "subject\n\nEval: ..."``.
+_EVAL_LINE_RE = re.compile(r"(?:^|(?<=\\n))[ \t]*Eval:[^\n]*", re.M)
+#: A heredoc opener anywhere in the command, for whichever program it feeds.
+_ANY_HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n")
+#: A quoted string, double (with its escapes) or single.
+_QUOTED_SPAN_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+#: A command substitution, which the shell runs even inside double quotes:
+#: ``out="$(pytest -q)"`` runs pytest (Codex on GRIP#10348). One level of nested
+#: brackets is read too, so ``"$( (pytest -q) )"`` is kept as well.
+_SUBSTITUTION_RE = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`")
+#: One simple command: the text between two shell separators.
+_SEGMENT_RE = re.compile(r"[^;&|\n()`{}]+")
+#: The opening of a shell function definition, "check() {" or "function check {".
+#: Its body runs only when the function is called, so a definition is not a run.
+_FUNCTION_HEAD_RE = re.compile(
+    r"(?:^|(?<=[;&|\n(]))[ \t]*(?:function[ \t]+)?([A-Za-z_][\w.-]*)[ \t]*\([ \t]*\)[ \t]*\{"
+    r"|(?:^|(?<=[;&|\n(]))[ \t]*function[ \t]+([A-Za-z_][\w.-]*)[ \t]*\{")
+#: Programs that run a test suite when they are the program a segment runs,
+#: GRIP's own test wrappers included.
+_RUNNER_PROGRAMS = frozenset({"pytest", "py.test", "vitest", "jest", "mocha",
+                              "grip-test", "grip-test-sweep"})
+#: An interpreter whose ``-m pytest`` or ``-m unittest`` runs a suite.
+_PYTHON_RE = re.compile(r"^(?:python[\d.]*|pypy[\d.]*|py|grip-py)$")
+_TEST_MODULES = frozenset({"pytest", "unittest"})
+#: Package managers whose test script runs a suite: "npm test", "pnpm run test:unit".
+_PACKAGE_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+#: Tools whose ``test`` subcommand runs a suite: "go test", "cargo test", "make test".
+_TEST_SUBCOMMAND_TOOLS = frozenset({"go", "cargo", "make", "dotnet", "mix", "swift"})
+#: Words that run the program after them, so that program is the one judged.
+_WRAPPERS = frozenset({"rtk", "env", "command", "exec", "nice", "nohup", "time", "timeout",
+                       "caffeinate", "sudo", "npx", "bunx", "uv", "poetry", "pdm", "hatch",
+                       "if", "then", "else", "while", "until", "do", "!"})
+#: The subcommand a wrapper starts its program with, which may come after the
+#: wrapper's own options: "uv --directory sub run pytest" (Codex on GRIP#10348).
+_RUN_SUBCOMMANDS = {"uv": "run", "poetry": "run", "pdm": "run", "hatch": "run"}
+_TWO_WORD_WRAPPERS = frozenset({("rtk", "test"), ("rtk", "proxy"), ("uv", "run"),
+                                ("poetry", "run"), ("pdm", "run"), ("hatch", "run"),
+                                ("pnpm", "exec"), ("npm", "exec")})
+#: Wrapper options whose value is the next word, so that word is not the program:
+#: "env -C /tmp pytest", "sudo -u ci pytest", "timeout -s KILL 600 pytest".
+_WRAPPER_VALUE_OPTIONS = {
+    "env": frozenset({"-C", "--chdir", "-u", "--unset"}),
+    "sudo": frozenset({"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
+                       "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type",
+                       "-U", "--other-user", "-T", "--command-timeout"}),
+    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "time": frozenset({"-o", "--output", "-f", "--format"}),
+    "caffeinate": frozenset({"-t", "-w"}),
+    "npx": frozenset({"-p", "--package"}),
+    "uv": frozenset({"--with", "--python", "-p", "--directory", "--project", "--group",
+                     "--extra", "--env-file", "--index"}),
+}
+#: A wrapper's option or duration ("-i", "600", "10m"), or a NAME=value word.
+_WRAPPER_ARG_RE = re.compile(r"^(?:-\S*|\d+(?:\.\d+)?[smhd]?|[A-Za-z_]\w*=\S*)$")
+
+
+def fraction_claims(text: str) -> list:
+    """Measured fractions on Eval trailer lines, such as "Eval: tests/x.py 42/42
+    (100%)", as ``(passed, "of <total>")`` pairs."""
+    lines = _EVAL_LINE_RE.finditer(text or "")
+    matches = chain.from_iterable(_FRACTION_RE.finditer(line.group(0)) for line in lines)
+    return list(dict.fromkeys((int(m.group(1)), f"of {m.group(2)}") for m in matches))
+
+
+def _blank(text: str) -> str:
+    """``text`` as spaces with its newlines kept, so every later index stays put."""
+    return re.sub(r"[^\n]", " ", text)
+
+
+def _heredoc_bodies(command: str):
+    """``(start, end, quoted)`` of every closed heredoc body, its closing line
+    included; ``quoted`` is whether its delimiter was quoted.
+
+    An opener whose closing line never comes is skipped, as ``_stdin_text``
+    skips it: ``$((1<<2))`` is arithmetic, not a heredoc that runs to the end.
+    """
+    pos = 0
+    for m in _ANY_HEREDOC_RE.finditer(command):
+        if m.start() < pos:
+            continue
+        close = re.compile(rf"^[ \t]*{re.escape(m.group(2))}[ \t]*$", re.M).search(command, m.end())
+        if close is None:
+            continue
+        pos = close.end()
+        yield m.end(), pos, bool(m.group(1))
+
+
+def _blank_keeping_substitutions(text: str) -> str:
+    """``text`` blanked, except the command substitutions in it, which the shell runs."""
+    parts, pos = [], 0
+    for sub in _SUBSTITUTION_RE.finditer(text):
+        parts += [_blank(text[pos:sub.start()]), sub.group(0)]
+        pos = sub.end()
+    return "".join(parts) + _blank(text[pos:])
+
+
+def _blank_quoted(m) -> str:
+    """One quoted string blanked. A double-quoted one keeps its command
+    substitutions, which run: ``out="$(pytest -q)"`` runs pytest."""
+    span = m.group(0)
+    return _blank(span) if span.startswith("'") else _blank_keeping_substitutions(span)
+
+
+def code_only(command: str) -> str:
+    """The command with every heredoc body and quoted string blanked, at its length.
+
+    What is left is what the shell runs, so a program named inside a message is
+    never read as one the command runs, and an index into the result points at
+    the same place in the command. A command substitution inside double quotes
+    or in a heredoc with an unquoted delimiter runs, so it is kept (Codex on
+    GRIP#10348).
+    """
+    text = command
+    for start, end, quoted in list(_heredoc_bodies(command)):
+        body = text[start:end]
+        text = text[:start] + (_blank(body) if quoted else _blank_keeping_substitutions(body)) + text[end:]
+    return _QUOTED_SPAN_RE.sub(_blank_quoted, text)
+
+
+def _strip_wrappers(words: list) -> list:
+    """``words`` from the program a segment runs, after its wrappers, their options
+    (with the value of an option that takes one) and any NAME=value words:
+    "rtk pytest", "env CI=1 timeout 600 pytest", "sudo -u ci pytest"."""
+    i, wrapper = 0, ""
+    while i < len(words):
+        word = words[i]
+        if tuple(words[i:i + 2]) in _TWO_WORD_WRAPPERS:
+            wrapper, i = word, i + 2
+        elif word in _WRAPPERS:
+            wrapper, i = word, i + 1
+        elif word in _WRAPPER_VALUE_OPTIONS.get(wrapper, ()):
+            i += 2
+        elif word == _RUN_SUBCOMMANDS.get(wrapper):
+            i += 1
+        elif _WRAPPER_ARG_RE.match(word):
+            i += 1
+        else:
+            break
+    return words[i:]
+
+
+def _manager_runs_tests(rest: list) -> bool:
+    """A package manager's test script, or a runner it starts: "yarn vitest"."""
+    script = rest[1] if rest[:1] == ["run"] and len(rest) > 1 else (rest[0] if rest else "")
+    return script in ("t", "test") or script.startswith("test:") or (
+        os.path.basename(script) in _RUNNER_PROGRAMS)
+
+
+def _python_runs_tests(rest: list) -> bool:
+    """``-m pytest`` or ``-m unittest``, after any interpreter options."""
+    return any(a == "-m" and b in _TEST_MODULES for a, b in zip(rest, rest[1:]))
+
+
+def _subcommand_runs_tests(rest: list) -> bool:
+    return rest[:1] == ["test"]
+
+
+_HEAD_CHECKS = {**dict.fromkeys(_PACKAGE_MANAGERS, _manager_runs_tests),
+                **dict.fromkeys(_TEST_SUBCOMMAND_TOOLS, _subcommand_runs_tests)}
+
+
+def _segment_runs_tests(segment: str, functions: frozenset = frozenset()) -> bool:
+    """True when the simple command ``segment`` runs a test suite, or calls one of
+    ``functions``, whose bodies do."""
+    words = _strip_wrappers(segment.split())
+    if not words:
+        return False
+    head, rest = os.path.basename(words[0]), words[1:]
+    if head in _RUNNER_PROGRAMS or words[0] in functions:
+        return True
+    check = _HEAD_CHECKS.get(head) or (_python_runs_tests if _PYTHON_RE.match(head) else None)
+    return bool(check and check(rest))
+
+
+def _runs_in(code: str, functions: frozenset = frozenset()) -> bool:
+    """True when any simple command in ``code`` runs a test suite."""
+    return any(_segment_runs_tests(m.group(0), functions) for m in _SEGMENT_RE.finditer(code))
+
+
+def _closing_brace(code: str, start: int) -> int:
+    """The index just past the brace that closes the one at ``start``, or the end."""
+    depth = 0
+    for i in range(start, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        if depth == 0:
+            return i + 1
+    return len(code)
+
+
+def _test_functions(bodies: dict) -> frozenset:
+    """The names whose bodies run a suite, directly or through another function,
+    whichever order they were defined in: grown until nothing new is added."""
+    names = frozenset()
+    while True:
+        grown = frozenset(name for name, body in bodies.items() if _runs_in(body, names))
+        if grown == names:
+            return names
+        names = grown
+
+
+def _without_functions(code: str) -> tuple:
+    """``(code, names)``: ``code`` with every function definition blanked, and the
+    names of the functions whose bodies run a test suite. A definition runs nothing
+    until it is called (Codex on GRIP#10348), so only a call counts as a run."""
+    bodies, parts, pos = {}, [], 0
+    for m in _FUNCTION_HEAD_RE.finditer(code):
+        if m.start() < pos:
+            continue
+        end = _closing_brace(code, m.end() - 1)
+        bodies[m.group(1) or m.group(2)] = code[m.end():end - 1]
+        parts += [code[pos:m.start()], _blank(code[m.start():end])]
+        pos = end
+    return "".join(parts) + code[pos:], _test_functions(bodies)
+
+
+def _first_run_start(code: str):
+    """Where the first test run starts in code that ``code_only`` blanked, or None."""
+    code, functions = _without_functions(code)
+    return next((m.start() for m in _SEGMENT_RE.finditer(code)
+                 if _segment_runs_tests(m.group(0), functions)), None)
+
+
+def runs_tests_before_publish(command: str) -> bool:
+    """True when the command starts a test suite before its last publishing command."""
+    code = code_only(command or "")
+    publishes = [m.start() for m in _PUBLISH_RE.finditer(code)]
+    run_at = _first_run_start(code)
+    return bool(publishes) and run_at is not None and run_at < publishes[-1]
+
+
+def _counts_after_a_run(command: str, positioned: list) -> tuple:
+    """The counts in the texts whose own publishing command starts after a test run.
+
+    Each text belongs to the nearest publishing command before its flag, so a
+    count published before the run is left to the transcript check even when
+    another publish follows the run (Codex on GRIP#10348). A substitution inside
+    an expanded text runs before its own publisher, so a run there counts too.
+    """
+    code = code_only(command)
+    run_at = _first_run_start(code)
+    starts = [m.start() for m in _PUBLISH_RE.finditer(code)]
+    counts = []
+    for index, _, text, expands in positioned:
+        owner = max((s for s in starts if s <= index), default=None)
+        before = run_at is not None and owner is not None and run_at < owner
+        if before or (expands and _runs_in(_blank_keeping_substitutions(text))):
+            counts += claimed_counts(text) + fraction_claims(text)
+    return tuple(dict.fromkeys(counts))
+
+
 # -- the decision ---------------------------------------------------------------
 
 def _fmt(pairs) -> str:
     return ", ".join(f"{n} {word}" for n, word in pairs) or "nothing"
+
+
+def _same_call_decision(command: str, positioned: list):
+    """A deny when the command runs a suite and then publishes a count, else None.
+
+    It denies even when an earlier run in the transcript printed the same
+    number, because the published text describes the run that gates it, and
+    that run's output does not exist yet.
+    """
+    counts = _counts_after_a_run(command, positioned)
+    if not counts:
+        return None
+    return Decision(
+        "deny",
+        f"[GRIP measured-claim gate] this command runs a test suite and then publishes "
+        f"{_fmt(counts)}, so that number was written before the run printed anything "
+        "(GRIP#8725). Run the tests in one call, read the summary line, then publish it in "
+        f"a second call. For a count that came from somewhere else, prefix the command "
+        f"with {ENV_OVERRIDE}=0 (logged).",
+        counts, ())
 
 
 def decide(command: str, transcript_path, environ=None, cwd=None, agent_id: str = "") -> Decision:
@@ -373,8 +682,12 @@ def decide(command: str, transcript_path, environ=None, cwd=None, agent_id: str 
         return Decision("allow", "not a publishing command", (), ())
     if override_requested(command, environ):
         return Decision("allow", f"overridden by {ENV_OVERRIDE}=0", (), ())
-    texts = outbound_texts(command, environ, cwd)
+    positioned = _positioned_texts(command, os.environ if environ is None else environ, cwd)
+    texts = [(source, text) for _, source, text, _ in positioned]
     claimed = tuple(dict.fromkeys(chain.from_iterable(claimed_counts(t) for _, t in texts)))
+    same_call = _same_call_decision(command, positioned)
+    if same_call is not None:
+        return same_call
     if not claimed:
         return Decision("allow", "no test counts in the outbound text", (), ())
     path, where = _choose_transcript(transcript_path, agent_id)

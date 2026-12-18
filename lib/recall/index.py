@@ -28,9 +28,9 @@ import time
 from pathlib import Path
 
 try:
-    from lib.claude_dir import get_claude_dir
+    from lib.claude_dir import get_claude_dir, install_dir
 except ImportError:  # dual-root lib/ resolution (learned-insights f47b0f96)
-    from claude_dir import get_claude_dir  # type: ignore
+    from claude_dir import get_claude_dir, install_dir  # type: ignore
 
 from lib.recall import mmr
 from lib.recall.aliases import DEFAULT_ALIASES, expand, normalise
@@ -520,7 +520,7 @@ def verify_artefact(artefact, store=None) -> dict:
 # ------------------------------------------------------------- extraction
 # A path named in a record's text, in one of three forms. The first is a Windows
 # path from a drive letter, with either separator: a folder name may hold single
-# spaces (C:\Users\Jane Example\...), the file name may not. The other two are
+# spaces (C:\Program Files\...), the file name may not. The other two are
 # POSIX: absolute or home-relative, and relative with an extension.
 _PATH_RE = re.compile(
     r"\b[A-Za-z]:[\\/](?:[\w.@-]+(?: [\w.@-]+)*[\\/])*[\w.@-]+"
@@ -752,9 +752,10 @@ def _resolve_sources(sources: dict | None) -> dict:
     if sources is not None:
         return {k: sources.get(k) for k in ("idr", "context", "file_history", "receipts")}
     cd = get_claude_dir()
+    chains = install_dir(cd)
     return {
-        "idr": cd / "state" / "precog" / "idr.jsonl",
-        "context": cd / "state" / "precog" / "context.jsonl",
+        "idr": chains / "state" / "precog" / "idr.jsonl",
+        "context": chains / "state" / "precog" / "context.jsonl",
         "file_history": cd / "file-history",
         "receipts": cd,
     }

@@ -43,7 +43,30 @@ except ImportError:
     CLAUDE_DIR = Path.home() / ".claude"
 
 _TENANT_KEY_BASE = CLAUDE_DIR / "state" / "audit" / "keys"
+# The value above as this module computed it at import, so ``key_base`` can tell a
+# caller's or a test's own folder (used as it is) from the default.
+_DEFAULT_TENANT_KEY_BASE = _TENANT_KEY_BASE
 _NEUTRAL_KEYS_FOLDER = "grip-verifying-keys"
+
+
+def key_base() -> Path:
+    """The folder that holds this install's tenant keys.
+
+    ``state/`` is gitignored, so a linked worktree has none of its own. A process
+    whose CLAUDE_DIR is a linked worktree of the install therefore reads, checks
+    and provisions keys in the main checkout (``lib.claude_dir.install_dir``): on
+    2026-12-11 a session that set CLAUDE_DIR=$PWD in a worktree, as GRIP's
+    worktree advice says, wrote 43 records under the forgeable demo seal while the
+    real keypair sat in the main checkout. A ``_TENANT_KEY_BASE`` that a caller or
+    a test has changed is used as it is.
+    """
+    if _TENANT_KEY_BASE != _DEFAULT_TENANT_KEY_BASE:
+        return _TENANT_KEY_BASE
+    try:  # the linked-worktree rule has one home, lib/claude_dir.py
+        from lib.claude_dir import install_dir
+    except ImportError:  # loaded as a bare module, with only lib/ on sys.path
+        from claude_dir import install_dir
+    return install_dir(Path(CLAUDE_DIR)) / "state" / "audit" / "keys"
 
 
 def _published_keys_folder() -> str:
@@ -95,7 +118,7 @@ def tenant_keys_exist(tenant_id) -> bool:
     """True iff both signing + verifying key files exist for this tenant."""
     if not tenant_id:
         return False
-    base = _TENANT_KEY_BASE / str(tenant_id)
+    base = key_base() / str(tenant_id)
     return (base / "signing.key").exists() and (base / "verifying.pub").exists()
 
 
@@ -160,7 +183,7 @@ def provision_tenant_keys(tenant_id) -> Dict[str, str]:
     """
     if not tenant_id:
         raise ValueError("tenant_id must be a non-empty identifier")
-    base = _TENANT_KEY_BASE / str(tenant_id)
+    base = key_base() / str(tenant_id)
     priv_path = base / "signing.key"
     pub_path = base / "verifying.pub"
     if tenant_keys_exist(tenant_id):
@@ -178,7 +201,7 @@ def provision_tenant_keys(tenant_id) -> Dict[str, str]:
 
 def _mldsa65_paths(tenant_id) -> tuple[Path, Path]:
     """(private, public) ML-DSA-65 key paths under the tenant dir."""
-    base = _TENANT_KEY_BASE / str(tenant_id)
+    base = key_base() / str(tenant_id)
     return base / "signing-mldsa65.key", base / "verifying-mldsa65.pub"
 
 
@@ -353,7 +376,7 @@ def publish_verifying_key_manifest(
             f"Run provision_tenant_keys({tenant_id!r}) first."
         )
 
-    base = _TENANT_KEY_BASE / str(tenant_id)
+    base = key_base() / str(tenant_id)
     pub_path = base / "verifying.pub"
     docroot = Path(public_docroot) if public_docroot is not None else _PUBLIC_DOCROOT_DEFAULT
     docroot.mkdir(parents=True, exist_ok=True)

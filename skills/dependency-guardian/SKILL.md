@@ -2,7 +2,6 @@
 name: dependency-guardian
 description: Prevents reading from node_modules, venv, and other dependency folders that waste 50k+ tokens
 status: Active
-effort: low
 auto_generated: true
 generation_date: 2025-12-03T10:35:52Z
 source_pattern: node-modules-read

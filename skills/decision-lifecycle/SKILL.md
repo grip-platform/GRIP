@@ -2,7 +2,6 @@
 name: decision-lifecycle
 description: Record, track, resolve, and audit decisions across their full lifecycle. Use when recording decisions, checking outcomes, running checkpoint reviews, or voiding stale entries.
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-03-06
 triggers:

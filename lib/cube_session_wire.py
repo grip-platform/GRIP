@@ -505,15 +505,22 @@ def wire_operational(session_id: str | None = None) -> dict:
     return scores
 
 
-def _score_jsonl_count(path: Path, count_key: str, count_values: tuple) -> float | None:
+def _score_jsonl_count(path: Path, count_key: str, count_values: tuple,
+                       required: bool = True) -> float | None:
     """Score a JSONL file by counting entries matching key/values in recent 20 lines.
 
     Fail-loud (fix(genome) #4263, same disease): a missing, empty, or unreadable
     source returns None (unmeasured) with an ERROR log — never an invented
     default. The CUBE must not mistake the absence of data for weak evidence.
+    A source that only an opt-in skill writes (required=False) is expected to
+    be absent until that skill runs: its absence is logged at INFO, and an
+    empty or unreadable file is still an ERROR.
     """
     if not path.exists():
-        logger.error("[cube-wire] source missing — dimension unmeasured: %s", path)
+        if required:
+            logger.error("[cube-wire] source missing — dimension unmeasured: %s", path)
+        else:
+            logger.info("[cube-wire] source not written yet — dimension unmeasured: %s", path)
         return None
     try:
         import json as _json
@@ -529,16 +536,20 @@ def _score_jsonl_count(path: Path, count_key: str, count_values: tuple) -> float
         return None
 
 
-def _score_shadow_health(path: Path | None = None) -> float | None:
+def _score_shadow_health(path: Path | None = None, required: bool = True) -> float | None:
     """Score shadow metrics health as ratio of healthy metrics.
 
     Fail-loud: a missing or empty source returns None (unmeasured), never a
-    default. The path defaults to CLAUDE_DIR/data/shadow-metrics.json.
+    default. The path defaults to CLAUDE_DIR/data/shadow-metrics.json. With
+    required=False, a missing file is logged at INFO, as in _score_jsonl_count.
     """
     if path is None:
         path = CLAUDE_DIR / "data" / "shadow-metrics.json"
     if not path.exists():
-        logger.error("[cube-wire] shadow-metrics missing — dimension unmeasured: %s", path)
+        if required:
+            logger.error("[cube-wire] shadow-metrics missing — dimension unmeasured: %s", path)
+        else:
+            logger.info("[cube-wire] shadow-metrics not written yet — dimension unmeasured: %s", path)
         return None
     try:
         import json as _json
@@ -559,7 +570,8 @@ def wire_knowledge_work(session_id: str | None = None, claude_dir: Path | str | 
     passes it explicitly). Only dimensions with a REAL measurement are recorded
     — dimensions whose source is missing/unreadable score None and are skipped
     with an ERROR log, never an invented default (fix(genome) #4263, same
-    disease).
+    disease). The two sources only /falsify-self writes log their absence at
+    INFO instead, because they are absent until that skill has run.
 
     Note: evidence_quality / reasoning_rigour / cross_domain_validity /
     source_diversity / temporal_validity previously carried hard-coded 0.5 — an
@@ -573,17 +585,24 @@ def wire_knowledge_work(session_id: str | None = None, claude_dir: Path | str | 
     data_dir = base / "data"
 
     scores = {
+        # The hypothesis engine's own ledger (HYPOTHESIS_FILE in
+        # lib/hypothesis_engine.py). The old data/hypothesis-registry.jsonl had
+        # no writer, so this dimension was never measured and logged an ERROR
+        # on every Edit (found 2026-12-17).
         "hypothesis_registration": _score_jsonl_count(
-            data_dir / "hypothesis-registry.jsonl", "status", ("pending", "confirmed", "refuted")),
+            base / "learning" / "hypotheses.jsonl", "status", ("pending", "confirmed", "refuted")),
+        # Only /falsify-self writes these two, so they are absent until it runs.
         "claim_falsifiability": _score_jsonl_count(
-            data_dir / "falsification-results.jsonl", "grade", ("VERIFIED",)),
-        "bias_awareness": _score_shadow_health(data_dir / "shadow-metrics.json"),
+            data_dir / "falsification-results.jsonl", "grade", ("VERIFIED",), required=False),
+        "bias_awareness": _score_shadow_health(data_dir / "shadow-metrics.json", required=False),
     }
+    required = {"hypothesis_registration"}
 
     measured = {k: v for k, v in scores.items() if v is not None}
     skipped = sorted(k for k, v in scores.items() if v is None)
     if skipped:
-        logger.warning("[cube-wire] skipped unmeasured dimensions: %s", ", ".join(skipped))
+        level = logging.WARNING if required.intersection(skipped) else logging.INFO
+        logger.log(level, "[cube-wire] skipped unmeasured dimensions: %s", ", ".join(skipped))
 
     cube = _load_cube()
     for domain, score in measured.items():

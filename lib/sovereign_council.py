@@ -45,6 +45,7 @@ Public API:
   seal(prompt, results, verdict) -> (record, sha)
   run_council(prompt, speakers=None, judge_name=None) -> dict   — one-call council
   recompute(record) -> sha                     — deterministic re-hash (verify)
+  substantive_results(results) / distinct_vendors(results) — vendor-diversity check
   _verify_idr / _council_merkle_root           — IDR provenance helpers
 """
 from __future__ import annotations
@@ -85,7 +86,10 @@ import jcs  # noqa: E402
 # STATE_DIR below and deliberately NOT for _ROOT above -- see the note there.
 from claude_dir import get_claude_dir  # noqa: E402
 import throttle_flag  # noqa: E402  the read-only half of the tick's throttle flag, for the Claude seat
-from claude_text_only import TEXT_ONLY_FLAGS  # noqa: E402  the Claude seat answers, it never acts
+from claude_text_only import SEAT_EFFORT_FLAGS, TEXT_ONLY_FLAGS  # noqa: E402  the Claude seat answers, it never acts
+import grip_infinite  # noqa: E402  the HAL wire's probe + env, reused (not re-derived) for a claude -p seat
+import call_usage  # noqa: E402  each HTTP call's token usage, for /connect's cost brake to settle
+import run_brakes  # noqa: E402  a /connect team run's stop, which ends a CLI seat it started
 
 # Council-seed premise gate (task #474): the family-B doctrine clause from
 # rules/dispatch-economics.md Gate 0 — a council asked about a CONCLUSION
@@ -218,7 +222,7 @@ SUBPROCESS_SPEAKERS = {
     # Text-only: an empty --allowedTools only pre-approves tools, and a seat
     # launched with it ran Bash on 2026-11-11 (lib/claude_text_only.py).
     "fable": {
-        "argv": ["claude", "-p", "--model", "claude-fable-5", *TEXT_ONLY_FLAGS],
+        "argv": ["claude", "-p", "--model", "claude-fable-5", *SEAT_EFFORT_FLAGS, *TEXT_ONLY_FLAGS],
         "model": "claude-fable-5",
         "family": "anthropic",
         "strip_env": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
@@ -232,6 +236,17 @@ ANTHROPIC_SPEAKERS = frozenset(
 
 #: The account a subscription seat bills: one login per vendor family. Named so
 #: it can never collide with a keychain service (those are ``grip-<vendor>``).
+
+
+#: HTTP seats on a flat-fee plan, whose calls add no per-token spend: the Qwen Token Plan
+#: (the registry's qwen row). /connect's cost brake reserves nothing for them.
+FLAT_FEE_SERVICES = frozenset({"grip-qwen-token-plan"})
+
+
+def flat_fee(seat: str) -> bool:
+    """True when a call on ``seat`` adds no per-token spend: a subscription seat run
+    through its CLI, or an HTTP seat on a flat-fee plan."""
+    return seat in SUBPROCESS_SPEAKERS or (seat in REGISTRY and REGISTRY[seat][2] in FLAT_FEE_SERVICES)
 
 
 def account_of(seat: str) -> str:
@@ -803,6 +818,25 @@ _JUDGE_MAX_TOKENS = 8192
 #: (lib/agora_pr_review._JUDGE_RUNG_MAX_TOKENS).
 _JUDGE_MAX_TOKENS_BY_SEAT: dict[str, int] = {"gemini-carbon": 32768}
 
+#: Per-seat overrides of _SPEAKER_MAX_TOKENS, for the FAN-OUT leg (the judge's
+#: own override is above). Seated as a plain SPEAKER under the generic
+#: 3000-token default, gemini-carbon spends its budget reasoning before it
+#: writes a word and comes back "(200 but empty; finish_reason=length)" on
+#: every seat -- measured on sealed record c20179c976086071 (2026-12-12), a
+#: 7-speaker sitting where this seat never got far enough to answer. Same
+#: 32768 floor Google's Carbon migration guide gives and the judge override
+#: above and /connect's role file (skills/connect/SKILL.md) already use.
+_SPEAKER_MAX_TOKENS_BY_SEAT: dict[str, int] = {"gemini-carbon": 32768}
+
+
+def speaker_max_tokens(name: str, default: int = _SPEAKER_MAX_TOKENS) -> int:
+    """The output cap one speaker seat gets: its own floor when the table above
+    sets one, else ``default``. Public, so lib/ultrathink_trio.py and
+    lib/meeting_minds.py read the same floor without reaching into a private
+    name that a rename would turn into a quietly degraded seat (AGORA on
+    GRIP#10662)."""
+    return _SPEAKER_MAX_TOKENS_BY_SEAT.get(name, default)
+
 #: Cap on the judge's RAW reply when it did not parse as JSON. Was 300, which
 #: discarded the judge's reasoning at exactly the moment a human most needed to
 #: read it — the parse had already failed, so those characters were the only
@@ -971,12 +1005,67 @@ def _spawn_argv_and_model(spec: dict) -> tuple[list, str]:
     return argv, model
 
 
+#: Anthropic variables a wired seat must never carry, taken from grip_infinite
+#: itself (its base-URL name and its scrub list for a WIRED launch) so the two
+#: cannot drift: a ``claude -p`` subprocess reads these the same way a launched
+#: session would. The base URL goes because a wired seat must keep Anthropic's
+#: own default -- that is what "wired-by-proxy" means (lib/grip_infinite.py
+#: module docstring, rung 1).
+_WIRE_SCRUBS_ANTHROPIC = (grip_infinite._ENV_BASE, *grip_infinite._SCRUB_VARS)
+
+
+def _caller_owns_routing(env: dict) -> bool:
+    """The launcher's own rule (``grip_infinite._decide_claude``): a base URL, a
+    proxy or a CA bundle the caller set, and not GRIP's own gateway or wire,
+    stays in place, so the seat is not wired around it."""
+    preset, ours = grip_infinite.preset_routing(env)
+    return bool(preset and not ours) or bool(grip_infinite._caller_network(env))
+
+
+def _wire_anthropic_env(spec: dict, env: dict) -> dict:
+    """Route an Anthropic seat's subprocess through HAL's wire when it is healthy.
+
+    Only a HAL-pooled subscription can move a capped seat to the next account
+    while it runs (rules/claude-cap-moves-to-the-next-subscription.md), and
+    only the wire does that per-request. Without this, a council's ``claude
+    -p`` child goes direct to Anthropic even when the parent session is wired,
+    so a capped account kills the seat instead of failing over.
+
+    Touches ONLY a ``family == "anthropic"`` spec (the fable seat; codex/HAL/
+    registry seats return ``env`` untouched). It leaves a caller's own base
+    URL, proxy or CA bundle in place, as the launcher does (a corporate proxy
+    must not be routed around). Fails OPEN on every uncertainty -- the
+    operator brake engaged or unreadable, the wire probe unhealthy, or any of
+    the grip_infinite calls raising -- by returning ``env`` exactly as the
+    caller built it;
+    grip_infinite's own probe and constants decide "healthy" here, never a
+    second copy of its logic (``check_wire`` == GET <wire>/health answers
+    ``ok: true`` + ``service: "hal-wire"`` within its bound, AND the CA file
+    is a loadable CA certificate).
+    """
+    if spec.get("family") != "anthropic":
+        return env
+    try:
+        if grip_infinite.brake_state().engaged or _caller_owns_routing(env):
+            return env
+        check = grip_infinite.check_wire(env)
+        if not check.ready:
+            return env
+        routing = grip_infinite.wire_env(check)
+    except Exception:  # noqa: BLE001 -- a probe failure fails OPEN, never crashes the seat
+        return env
+    wired = {name: value for name, value in env.items() if name not in _WIRE_SCRUBS_ANTHROPIC}
+    wired.update(routing)
+    return wired
+
+
 def _spawn_answer(spec: dict, argv: list, prompt: str, timeout: int) -> tuple[int, str, str]:
     """Run one CLI seat; returns (rc, answer, stderr). Answer via -o file when
     the CLI logs to stdout (codex), else stdout (claude -p). The prompt passes
     the redaction shield before the CLI sees it; a failed scrub raises and
     starts nothing."""
     env = {k: v for k, v in os.environ.items() if k not in spec.get("strip_env", ())}
+    env = _wire_anthropic_env(spec, env)
     if spec.get("family") == "openai" and not env.get("CODEX_HOME"):
         try:
             from openai_billing import subscription_homes
@@ -995,9 +1084,12 @@ def _spawn_answer(spec: dict, argv: list, prompt: str, timeout: int) -> tuple[in
         # UTF-8 named on both paths: text mode otherwise uses the locale, which is
         # cp1252 on Windows and breaks council prose going in and coming back.
         # errors="replace" so one undecodable byte cannot cost a seat its answer.
-        proc = subprocess.run(argv, input=prompt, text=True, encoding="utf-8",
-                              errors="replace", capture_output=True, env=env,
-                              timeout=timeout)
+        if run_brakes.active():  # inside a /connect team run's call: a stop ends the seat
+            proc = run_brakes.run(argv, input=prompt, env=env, timeout=timeout)
+        else:
+            proc = subprocess.run(argv, input=prompt, text=True, encoding="utf-8",
+                                  errors="replace", capture_output=True, env=env,
+                                  timeout=timeout)
         answer = (pathlib.Path(out_path).read_text(encoding="utf-8", errors="replace")
                   if out_path else proc.stdout)
         return proc.returncode, answer.strip(), (proc.stderr or "").strip()
@@ -1030,8 +1122,18 @@ def _subprocess_call(name: str, messages: list, t0: float) -> dict:
             # cause (2026-10-26 roundtable: codex/openai seats failed and the seal
             # hid the reason).
             lines = [ln for ln in err.splitlines() if ln.strip()]
-            text = f"exit {rc}: {lines[-1] if lines else '(no stderr)'}"
+            if lines:
+                detail = lines[-1]
+            else:
+                # claude -p (and other CLIs) print a failure to STDOUT, not
+                # stderr -- the same fallback lib/ultrathink_trio.py's _spawn
+                # already applies (GRIP#9272), bounded the same way.
+                detail = answer[-300:].strip() if answer else ""
+            text = f"exit {rc}: {detail or '(no stderr)'}"
         if ok and not text:
+            # Technically rc=0, but nothing came back -- the subprocess twin
+            # of the HTTP "(200 but empty)" case: no usable text, no vote.
+            ok = False
             text = "(exit 0 but empty answer)"
         return {"name": name, "model": model, "ok": ok, "text": text,
                 "finish_reason": "stop" if ok else "error", "truncated": False,
@@ -1040,6 +1142,17 @@ def _subprocess_call(name: str, messages: list, t0: float) -> dict:
         return {"name": name, "model": model, "ok": False,
                 "finish_reason": "error", "truncated": False,
                 "text": f"{type(e).__name__}: {e}", "start": start, "end": time.time() - t0}
+
+
+def _answered(text: str, placeholder: str) -> tuple[str, bool]:
+    """(*text* or *placeholder*, whether *text* itself was usable).
+
+    A call that technically succeeded -- a 200, an rc=0 -- with nothing to
+    show for it is not a position taken. Shared by the HTTP and subprocess
+    transports below, so "empty/cut-off-with-no-text counts as a failure" is
+    one rule, never two that can quietly disagree.
+    """
+    return (text, True) if text else (placeholder, False)
 
 
 def provider_call(name: str, messages: list, t0: float,
@@ -1069,22 +1182,25 @@ def provider_call(name: str, messages: list, t0: float,
         data = _post_chat(url, model, service, messages,
                           max_tokens,
                           timeout=timeout or read_timeout_for(name))
+        call_usage.add(data.get("usage") if isinstance(data, dict) else None)
         choices = data.get("choices") or []
         msg = (choices[0].get("message") if choices else {}) or {}
         text = (msg.get("content") or msg.get("reasoning_content") or "").strip()
         finish_reason = (choices[0].get("finish_reason") if choices else "no-choices") or ""
-        if not text:
-            text = f"(200 but empty; finish_reason={finish_reason})"
-        return {"name": name, "model": model, "ok": True, "text": text,
+        # ok used to stay True here regardless of text (c20179c976086071).
+        text, ok = _answered(text, f"(200 but empty; finish_reason={finish_reason})")
+        return {"name": name, "model": model, "ok": ok, "text": text,
                 "finish_reason": finish_reason,
                 "truncated": finish_reason in _TRUNCATED_FINISH_REASONS,
                 "start": start, "end": time.time() - t0}
     except urllib.error.HTTPError as e:
+        call_usage.add(None)  # billing unknown: a settler keeps the worst case
         detail = e.read().decode(errors="replace")[:90].replace("\n", " ")
         return {"name": name, "model": model, "ok": False,
                 "finish_reason": "error", "truncated": False,
                 "text": f"HTTP {e.code}: {detail}", "start": start, "end": time.time() - t0}
     except Exception as e:  # noqa: BLE001 — a council survives a dead speaker
+        call_usage.add(None)  # a timeout may still bill: a settler keeps the worst case
         return {"name": name, "model": model, "ok": False,
                 "finish_reason": "error", "truncated": False,
                 "text": f"{type(e).__name__}: {e}", "start": start, "end": time.time() - t0}
@@ -1149,7 +1265,9 @@ def fan_out(prompt: str, speakers: list,
 
     with ThreadPoolExecutor(max_workers=len(speakers)) as ex:
         results = [f.result() for f in
-                   [ex.submit(provider_call, n, _msgs(n), t0) for n in speakers]]
+                   [ex.submit(provider_call, n, _msgs(n), t0,
+                              speaker_max_tokens(n))
+                    for n in speakers]]
     return results, time.time() - t0
 
 
@@ -1219,9 +1337,13 @@ def _require_exogenous_judge(judge_name: str) -> None:
             "(rules/exogenous-anchor-law.md)")
 
 
-def judge(prompt: str, results: list, judge_name: str) -> dict:
-    """A non-Anthropic judge ranks the speakers and synthesises the consensus."""
-    _require_exogenous_judge(judge_name)
+def judge_max_tokens(name: str) -> int:
+    """The output cap a judge call sends: the per-seat figure or the default."""
+    return _JUDGE_MAX_TOKENS_BY_SEAT.get(name, _JUDGE_MAX_TOKENS)
+
+
+def judge_prompt(prompt: str, results: list) -> str:
+    """The text a judge call sends, so a caller can price it exactly."""
     answered = [r for r in results if r["ok"]]
     cut = (" — WARNING: this answer was CUT OFF mid-sentence (the model ran out of "
            "token budget). Treat it as incomplete: it may never state a position, "
@@ -1236,8 +1358,15 @@ def judge(prompt: str, results: list, judge_name: str) -> dict:
         "sentence. Reply ONLY with compact JSON: "
         '{"best": "<model-name>", "synthesis": "<one sentence>"}'
     )
+    return ask
+
+
+def judge(prompt: str, results: list, judge_name: str) -> dict:
+    """A non-Anthropic judge ranks the speakers and synthesises the consensus."""
+    _require_exogenous_judge(judge_name)
+    ask = judge_prompt(prompt, results)
     res = provider_call(judge_name, [{"role": "user", "content": ask}], time.time(),
-                        max_tokens=_JUDGE_MAX_TOKENS_BY_SEAT.get(judge_name, _JUDGE_MAX_TOKENS))
+                        max_tokens=judge_max_tokens(judge_name))
     verdict = _parse_judge_reply(res["text"])
     verdict["judge_model"] = res["model"]
     verdict["judge_ok"] = res["ok"]
@@ -1329,6 +1458,33 @@ def _seal_timings(results: list) -> list:
     ]
 
 
+def substantive_results(results: list) -> list:
+    """Every result that actually said something.
+
+    provider_call / _subprocess_call now set ``ok`` to exactly this (not a
+    transport failure, not an empty 200, not a budget cut-off with nothing to
+    show for it), so this is a plain filter kept as one named function: the
+    judge's panel, the CLI's tally and the sealed record's counts should
+    never each re-derive "answered" their own way.
+    """
+    return [r for r in results if r.get("ok")]
+
+
+def distinct_vendors(results: list) -> list:
+    """The distinct, NAMED vendors behind *results* (sorted, de-duplicated).
+
+    ``vendor_of`` (lib/model_attribution.py) is the one place GRIP maps a
+    model id to who made it — reused here rather than re-guessed, because a
+    second ad hoc mapping is a second place for the two to disagree.
+    VENDOR_UNKNOWN is excluded: crediting an unrecognised model id as a
+    distinct vendor would assert a diversity nobody checked — two unknown
+    models might be the same vendor wearing an id this table has never seen.
+    """
+    from model_attribution import VENDOR_UNKNOWN, vendor_of
+    return sorted({v for v in (vendor_of(r.get("model")) for r in results)
+                  if v != VENDOR_UNKNOWN})
+
+
 def _assemble_record(payload: dict, sha: str, results: list,
                      idr_id: "str | None",
                      advisor: "dict | None" = None) -> dict:
@@ -1352,6 +1508,16 @@ def _assemble_record(payload: dict, sha: str, results: list,
                   anthropic_calls=anthropic,
                   sealed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     record["timings"] = _seal_timings(results)
+    # Outside the hash, like anthropic_calls and timings above: provenance
+    # about the RUN, never part of what the council SAID. A verdict judged
+    # over answers from one vendor (or none) is a single opinion wearing a
+    # council's formatting — this is what lets a reader say so without
+    # re-deriving it from the raw speaker list every time.
+    substantive = substantive_results(results)
+    vendors = distinct_vendors(substantive)
+    record["substantive_answers"] = len(substantive)
+    record["substantive_vendors"] = vendors
+    record["quorum_met"] = len(vendors) >= 2
     if advisor:
         # Roundtable attribution. The advisor's WORDS are inside the hashed
         # prompt (tampering flips verification); only this attribution sits
@@ -1449,9 +1615,14 @@ _ADVISOR_PROMPT = (
 )
 
 
+def advisor_prompt(prompt: str) -> str:
+    """The text an advisor call sends, so a caller can price it exactly."""
+    return _ADVISOR_PROMPT.format(prompt=prompt)
+
+
 def consult_advisor(prompt: str, advisor: str, t0: float) -> dict:
     """One advisor consultation — the same call contract as any speaker."""
-    ask = _ADVISOR_PROMPT.format(prompt=prompt)
+    ask = advisor_prompt(prompt)
     return provider_call(advisor, [{"role": "user", "content": ask}], t0)
 
 

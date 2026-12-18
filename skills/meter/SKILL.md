@@ -1,7 +1,6 @@
 ---
 name: meter
 description: Cross-harness usage fuel-gauge — see how much AI you burned across every coding CLI (claude/codex/opencode/amp/…) as a fuel gauge, cost sparkline, harness split, model mix, cache savings and session heatmap. Wraps ccusage with a deterministic delight renderer. Use for "/meter", "how much have I spent", "usage report", "token burn", "which harness am I using".
-effort: low
 status: Active
 version: 1.0.0
 triggers:

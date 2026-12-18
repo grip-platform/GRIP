@@ -171,11 +171,17 @@ if [ -f "$SETTINGS" ]; then
                 warn "CLAUDE_CODE_EFFORT_LEVEL=$has_effort (the Pro launch default is medium)"
                 fix "Run: grip-tier pro   (pins Sonnet 5.5 and sets medium effort)"
             fi
-        elif [ "$has_effort" = "max" ]; then
-            pass "CLAUDE_CODE_EFFORT_LEVEL=max"
+        elif [ "$has_effort" != "missing" ]; then
+            warn "CLAUDE_CODE_EFFORT_LEVEL=$has_effort overrides the effort level in every agent's own file"
+            fix "Remove it from settings.json env. GRIP starts your own session at max effort (bin/grip)"
         else
-            fail "CLAUDE_CODE_EFFORT_LEVEL not set to 'max' (current: $has_effort)"
-            fix "Add to settings.json env: \"CLAUDE_CODE_EFFORT_LEVEL\": \"max\""
+            agent_effort=$(jq -r '.env.CLAUDE_CODE_SUBAGENT_EFFORT // "missing"' "$SETTINGS" 2>/dev/null)
+            if [ "$agent_effort" != "missing" ]; then
+                pass "Agents run at the effort level in their own file, or at $agent_effort when it names none"
+            else
+                warn "CLAUDE_CODE_SUBAGENT_EFFORT is not set, so an agent that names no effort level runs at your session's own"
+                fix "Add to settings.json env: \"CLAUDE_CODE_SUBAGENT_EFFORT\": \"high\""
+            fi
         fi
 
         has_task_list=$(jq -r '.env.CLAUDE_CODE_TASK_LIST_ID // "missing"' "$SETTINGS" 2>/dev/null)
@@ -199,6 +205,25 @@ if [ -f "$SETTINGS" ]; then
             fail "Extended thinking NOT enabled"
             fix "Add to settings.json: \"alwaysThinkingEnabled\": true"
         fi
+
+        # Claude Code deletes a session's transcript after cleanupPeriodDays, 30
+        # when nobody set it, and shows no message. How long to keep raw
+        # conversations is the owner's choice, so GRIP ships no value: this says
+        # what happens, and never fails.
+        keep_days=$(jq -r '.cleanupPeriodDays as $d | if $d == null then "unset"
+            elif ($d | type) == "number" and $d >= 1 and $d == ($d | floor) then $d
+            else "refused" end' "$SETTINGS" 2>/dev/null)
+        case "$keep_days" in
+            unset|"")
+                warn "Claude Code deletes session history after 30 days (cleanupPeriodDays is not set)"
+                fix "To keep it longer, add to settings.json: \"cleanupPeriodDays\": 90"
+                ;;
+            refused)
+                warn "Claude Code refuses this cleanupPeriodDays: it takes a whole number of days, 1 or more"
+                fix "Set it in settings.json, for example: \"cleanupPeriodDays\": 90"
+                ;;
+            *) pass "Session history kept for $keep_days days (cleanupPeriodDays)" ;;
+        esac
 
         # Tier propagation: does the configured context/compact window
         # actually match what the resolved plan tier expects?

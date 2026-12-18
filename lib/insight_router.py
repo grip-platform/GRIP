@@ -14,8 +14,9 @@ Per Rule 20 classification matrix:
 - conversation_only     → No routing (auto-memory handles it)
 
 Design constraints:
-- Pure function: no I/O, no state.
-- Returns paths and instructions, doesn't perform writes.
+- No state and no writes: it returns paths and instructions.
+- One look at the disk: path_encoding.project_dir checks which of the
+  project's folders is there, the current name or the pre-2.0 one.
 - Skill file discovery is keyword-based (no filesystem scan).
 """
 
@@ -25,10 +26,12 @@ import re
 import os
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import chain
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
 from insight_classifier import ClassificationResult, InsightCategory
+from path_encoding import project_dir
 
 
 class WriteMode(Enum):
@@ -74,25 +77,34 @@ _SKILL_PATTERNS = [
 _SKILL_COMPILED = [(re.compile(p, re.IGNORECASE), n) for p, n in _SKILL_PATTERNS]
 
 
+def _skill_matches(content: str) -> Iterator[re.Match]:
+    """Every match of every skill pattern in ``content``, in pattern order."""
+    return chain.from_iterable(pattern.finditer(content) for pattern, _ in _SKILL_COMPILED)
+
+
 def _extract_skill_hints(content: str) -> List[str]:
     """Extract potential skill names mentioned in the insight."""
     hints = set()
-    for pattern, _ in _SKILL_COMPILED:
-        for match in pattern.finditer(content):
-            # Get the captured group (skill name)
-            if match.groups():
-                hint = match.group(1).lower().replace("_", "-")
-                # Filter out common false positives
-                if hint not in ("the", "a", "an", "this", "that", "is", "are"):
-                    hints.add(hint)
+    for match in _skill_matches(content):
+        # Get the captured group (skill name)
+        if match.groups():
+            hint = match.group(1).lower().replace("_", "-")
+            # Filter out common false positives
+            if hint not in ("the", "a", "an", "this", "that", "is", "are"):
+                hints.add(hint)
     return list(hints)
 
 
-def _resolve_project_memory_dir() -> Path:
-    """Get the project memory directory for the current working directory."""
-    cwd = Path.cwd().resolve()
-    encoded = str(cwd).replace("/", "-").replace(".", "-")
-    return CLAUDE_DIR / "projects" / encoded / "memory"
+def _resolve_project_memory_dir(cwd: Optional[str] = None) -> Path:
+    """The memory folder of the project in ``cwd`` (default: the working folder).
+
+    The shared encoder names the project folder as Claude Code does (GRIP#6821).
+    A name made by hand from '/' and '.' is a full path on Windows, and pathlib
+    then drops ``CLAUDE_DIR/projects``: a routed lesson went into a stray folder
+    beside the install folder, or into the working folder's own ``memory``.
+    """
+    target = cwd if cwd is not None else str(Path.cwd().resolve())
+    return project_dir(target, CLAUDE_DIR) / "memory"
 
 
 def route(

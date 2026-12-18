@@ -33,13 +33,32 @@ DEBOUNCE_SECONDS = 3
 ENFORCEMENT_DIR = Path.home() / ".claude" / "state" / "enforcement"
 
 
+def _cc_pid_named_on_windows() -> str:
+    """The PID that the environment names for Claude Code, or "" when it names none."""
+    try:
+        from windows_processes import cc_pid_from_environment
+        return cc_pid_from_environment()
+    except Exception:
+        return ""
+
+
 def _get_cc_pid():
-    """Derive Claude Code PID (grandparent) for session-scoped state isolation."""
+    """Derive Claude Code PID (grandparent) for session-scoped state isolation.
+
+    On Windows the walk gives nothing, since Git's ps has no -o, and the answer was this
+    process's own PID, a new number at every run. There the key is the PID that the
+    environment names. The reader, _get_cc_pid_for_gate in context-gate-hook.py, asks in
+    the same way, so both meet on one file name. With no such PID the old answer stays.
+    """
+    if sys.platform == "win32":
+        named = _cc_pid_named_on_windows()
+        if named:
+            return named
     try:
         ppid = os.getppid()
         result = subprocess.run(
             ["ps", "-o", "ppid=", "-p", str(ppid)],
-            capture_output=True, text=True, timeout=1,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1,
         )
         cc_pid = result.stdout.strip()
         if cc_pid and cc_pid != "1":

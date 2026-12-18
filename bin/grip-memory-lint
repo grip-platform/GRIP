@@ -15,9 +15,10 @@ observed dangling-reference surfaces, one checker.
   W009 imprecise-wikilink         [[link]] resolves only once the tier prefix
                                   is ignored - the literal name is wrong
 
-Pure stdlib, no network, no LLM. Report-only by design - there is no --fix,
-because repairing a reference needs a judgement about which referent was meant,
-and a wrong auto-repair is worse than a reported dangle.
+Pure stdlib plus lib/path_encoding.py (the shared folder-name encoder), no
+network, no LLM. Report-only by design - there is no --fix, because repairing
+a reference needs a judgement about which referent was meant, and a wrong
+auto-repair is worse than a reported dangle.
 
 Exit: 0 clean or warnings only, 1 any ERROR, 2 usage/configuration failure.
 """
@@ -31,6 +32,11 @@ import sys
 from dataclasses import dataclass, asdict, field
 from datetime import date
 from pathlib import Path
+
+_LIB = Path(__file__).resolve().parent.parent / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+from path_encoding import encode_project_path  # noqa: E402
 
 ERROR = "ERROR"
 WARN = "WARN"
@@ -567,16 +573,20 @@ def default_root() -> Path:
 
 
 def default_memory_dir(root: Path) -> Path:
-    """Derive the operator memory dir from the root's realpath slug.
+    """Derive the operator memory dir from the root's resolved path.
 
-    The harness encodes a cwd as path.replace('/', '-').replace('.', '-'), so
-    ~/.grip becomes -Users-you--grip. The root is resolved first because
-    ~/.claude is usually a symlink and the symlink's own slug names a different,
+    The folder is named by the shared encoder (lib/path_encoding.py), the way
+    Claude Code names it: each '/', '\\', ':', '.' and ' ' becomes '-', so
+    ~/.grip gives -Users-you--grip and C:~/.grip gives
+    C--Users-you--grip. A name built by hand from '/' and '.' kept the drive and
+    the backslashes on Windows, so the join dropped projects/ and the linter
+    read a stray ~/-grip/memory folder instead of the real index (GRIP#6821).
+    The root is resolved first because ~/.claude is usually a symlink (a
+    junction on Windows), and the link's own name points at a different,
     near-empty directory.
     """
     real = root.resolve()
-    slug = str(real).replace("/", "-").replace(".", "-")
-    return real / "projects" / slug / "memory"
+    return real / "projects" / encode_project_path(real) / "memory"
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

@@ -45,7 +45,7 @@ from pathlib import Path
 _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
-from claude_dir import get_claude_dir  # noqa: E402
+from claude_dir import get_claude_dir, install_dir  # noqa: E402
 
 # (label, path relative to the GRIP root, kind). ``dir`` sources are
 # fingerprinted as a sorted name:hash list so ordering never matters.
@@ -62,6 +62,15 @@ MOAT_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("council-seals", "state/sovereign-council", "dir"),
     ("der-receipts", "state/der", "dir"),
     ("prove-it", "state/prove-it", "dir"),
+)
+
+# The MOAT_SOURCES labels whose writer resolves through a linked worktree's
+# install (lib.claude_dir.install_dir): ``state/`` is gitignored, so a
+# worktree's own copy is empty and is discarded with the worktree once it is
+# removed. Every other source (learning/, state/sovereign-council, state/der,
+# state/prove-it) was not moved by that change and stays worktree-local.
+_RELOCATED_LABELS = frozenset(
+    {"idr-forest", "memory-chain", "memory-chain-archive", "memory-chain-head"}
 )
 
 ANCHOR_SUBDIR = "state/anchors"
@@ -88,7 +97,8 @@ def _fingerprint_dir(path: Path) -> tuple[str, int]:
 
 
 def _snapshot_source(root: Path, label: str, rel: str, kind: str) -> dict:
-    p = root / rel
+    source_root = install_dir(root) if label in _RELOCATED_LABELS else root
+    p = source_root / rel
     if not p.exists():
         return {"label": label, "path": rel, "state": "absent"}
     if kind == "dir":

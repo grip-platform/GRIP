@@ -2,7 +2,6 @@
 name: evolutionary-refactor
 description: Bio-mimicry evolutionary system for GRIP components. Scans skills, agents, modes, and MCP tools for fitness, detects duplicates, validates naming, and proposes prune/rename/enhance/add actions. Archive, never delete.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /evolve

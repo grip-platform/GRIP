@@ -34,6 +34,20 @@ V>>-ratified 2026-05-17 / 2026-05-26):
 | REQUEST_CHANGES  | loop_fixes    | Log; operator/RSI loop drives fix loop               |
 | DEFER_CHANGES    | defer         | Log; AGORA auto-creates sprint-loop issue            |
 | FAIL/ERROR/None  | rerun         | `gh workflow run` if stale, else wait                |
+| PR_NOT_READ      | rerun         | `gh workflow run`, capped per head SHA (see below)    |
+
+HOLD FOR A PERSON (GRIP#10214, GRIP#10241): a PR_NOT_READ sitting can fail
+the same way forever, so the tick stops rerunning a head SHA once
+PR_NOT_READ_RERUN_CAP sittings have failed to read it. The count includes
+the review the push itself started, so the tick dispatches at most
+PR_NOT_READ_RERUN_CAP - 1 reruns after it (Codex on GRIP#10247). It then
+holds the PR (ACTION_HOLD_FOR_HUMAN): no further rerun, and ONE PR comment
+(hold_notice_body) that tells a person why. The comment carries
+hold_notice_marker(head_sha), so a later tick, which keeps no state between
+runs, sees that the notice is already posted. A new commit starts again at
+zero. When the newest AGORA comment is a stale PR_NOT_READ for an OLDER
+commit, the tick decides on the current commit's own verdict
+(genuine_verdict_for_sha) instead, with the same cap.
 
 AGORA PASS == exogenous ratification (V>> 2026-05-26): the cross-provider
 review (3 speakers + LLM-as-judge exogenous to speakers) is itself the
@@ -75,6 +89,10 @@ _VERDICT_TOKENS = {
     # unknown/garbage verdict; parse_verdict() maps it to the fail-CLOSED
     # REQUEST_CHANGES fallback below.
     "JUDGE_UNAVAILABLE",
+    # GRIP#10205: a sitting that could not read the PR's own files. Recognised so
+    # the newest comment's token is never dropped as unknown, which would let an
+    # older, possibly MERGE, verdict stand in for it; route_action reruns it.
+    "PR_NOT_READ",
 }
 
 # The producer's judge-unavailable token + the fallback every consumer maps it
@@ -84,6 +102,20 @@ _VERDICT_TOKENS = {
 JUDGE_UNAVAILABLE_TOKEN = "JUDGE_UNAVAILABLE"
 JUDGE_UNAVAILABLE_FALLBACK = "REQUEST_CHANGES"
 
+# The producer's token for a sitting that read the working folder instead of the
+# PR's own files (lib/agora_pr_review.py::VERDICT_PR_NOT_READ, GRIP#10205). It
+# ratifies nothing: route_action reruns it, and genuine_verdict_for_sha never
+# counts it as a settled review.
+PR_NOT_READ_TOKEN = "PR_NOT_READ"
+
+# GRIP#10214 item 2: unlike FAIL/ERROR/HALLUCINATION (which the judge settles in
+# one sitting once the council runs at all), a PR_NOT_READ sitting can fail the
+# SAME way forever -- a clone the local machine never fetched, a repository with
+# no known clone -- and bin/agora-convergence-tick's rerun case workflow_dispatches
+# a new, paid council sitting on every ~15-minute tick with no bound. Capped per
+# head SHA, not per PR: a new commit is a new problem and gets its own budget.
+PR_NOT_READ_RERUN_CAP = 3
+
 # Action labels — the tick wrapper switches on these to decide what to do.
 # Renamed merge_ready → auto_merge per V>> 2026-05-26: AGORA PASS itself is
 # exogenous ratification per rules/exogenous-anchor-law.md; no human merge
@@ -92,6 +124,10 @@ ACTION_AUTO_MERGE = "auto_merge"
 ACTION_LOOP_FIXES = "loop_fixes"
 ACTION_DEFER = "defer"
 ACTION_RERUN = "rerun"
+# GRIP#10214 item 2: PR_NOT_READ_RERUN_CAP sittings have already failed to read
+# this exact head SHA -- the tick stops workflow_dispatching a sitting that keeps
+# failing the same way and holds the PR for a human instead, with a plain reason.
+ACTION_HOLD_FOR_HUMAN = "hold_for_human"
 ACTION_WAIT = "wait"  # no AGORA comment yet (CI still running)
 
 # Bootstrap-excepted paths — PRs that modify these MUST NOT be auto-merged by
@@ -190,6 +226,14 @@ BOOTSTRAP_EXCEPTED_PATHS = frozenset({
     # The instruction file every non-Claude harness loads states both grants
     # too (Codex, GRIP#7927).
     "AGENTS.md",
+    # The agent-level loop's limits (V>> 2026-12-15). lib/agent_level_loop.py
+    # holds the weekly token budget, the STOP file and the rule that no level
+    # reaches max, and lib/agent_level_tests.py checks every harder test the
+    # loop writes. The loop opens its own pull requests, so a change that
+    # loosened either would widen GRIP's autonomy, and the sweep, which judges
+    # a PR by this list alone, would merge it on AGORA's verdict.
+    "lib/agent_level_loop.py",
+    "lib/agent_level_tests.py",
 })
 
 # Regex to find the verdict line. Tolerates leading whitespace, the blockquote
@@ -330,6 +374,27 @@ def latest_agora_verdict(comments: list[dict[str, Any]]) -> dict[str, Any] | Non
     return candidates[0]
 
 
+def verdict_matches_head(latest: dict[str, Any] | None, head_sha: str) -> bool:
+    """True iff ``latest`` (the result of ``latest_agora_verdict``) is
+    stamped for exactly ``head_sha``.
+
+    GRIP#10214 (Codex review on GRIP#10240, PRRT_kwDOQxAegc6-RI8d): the
+    OVERALL newest comment can be a delayed sitting for an OLDER, already-
+    superseded head -- a rerun dispatched before a push landed, taking
+    longer to fail than a fast CI review of the NEW commit. ``verdict`` and
+    ``action`` from that stale comment say nothing about the CURRENT head,
+    and treating it as if they did is exactly how a stale ``PR_NOT_READ``
+    can recreate the rerun loop item 1 fixed: the cap counts failures for
+    the CURRENT head (correctly zero, since nothing failed to read IT), so
+    it never engages, and the tick keeps asking for a rerun whose own
+    idempotency check keeps discarding it because the current head already
+    has a genuine verdict.
+    """
+    if not latest or not head_sha:
+        return False
+    return _agora_comment_reviews_sha(latest.get("body", ""), head_sha)
+
+
 def route_action(verdict: str | None) -> str:
     """Map a verdict (or None) to an action label the tick wrapper acts on.
 
@@ -347,7 +412,7 @@ def route_action(verdict: str | None) -> str:
         return ACTION_LOOP_FIXES
     if verdict == "DEFER_CHANGES":
         return ACTION_DEFER
-    if verdict in ("FAIL", "ERROR", "HALLUCINATION"):
+    if verdict in ("FAIL", "ERROR", "HALLUCINATION", PR_NOT_READ_TOKEN):
         return ACTION_RERUN
     # Unknown / missing → wait (let the next tick re-check).
     return ACTION_WAIT
@@ -459,6 +524,25 @@ def _agora_comment_reviews_sha(body: str, head_sha: str) -> bool:
     return head_sha_marker(head_sha) in body
 
 
+def _sha_stamped_verdict(c: dict[str, Any], head_sha: str) -> tuple[str, str | None] | None:
+    """``(created_at, verdict)`` for a bot comment stamped for ``head_sha``, or
+    None when ``c`` is not such a comment. ``verdict`` is None for a
+    judge-unavailable sitting (retryable, never a settled verdict) -- the
+    normalised token for everything else, PR_NOT_READ included.
+    """
+    if (c.get("user") or {}).get("login", "") != _BOT_LOGIN:
+        return None
+    body = c.get("body") or ""
+    if not _agora_comment_reviews_sha(body, head_sha):
+        return None
+    created_at = c.get("created_at", "")
+    if _JUDGE_UNAVAILABLE_RE.search(body):
+        return created_at, None
+    match = _VERDICT_RE.search(body)
+    verdict = _normalise_verdict(match.group(1)) if match else None
+    return created_at, (None if verdict == JUDGE_UNAVAILABLE_TOKEN else verdict)
+
+
 def genuine_verdict_for_sha(
     comments: list[dict[str, Any]], head_sha: str,
 ) -> str | None:
@@ -481,35 +565,105 @@ def genuine_verdict_for_sha(
     producer (lib/agora_pr_review.py::main) to skip re-reviewing an unchanged
     diff regardless of who dispatched it (cron tick, manual `gh workflow run`,
     or the overnight converge wave).
+
+    GRIP#10214: a PR_NOT_READ sitting (lib/agora_pr_review.py::VERDICT_PR_NOT_READ)
+    is retryable exactly like judge-unavailable, but unlike judge-unavailable it
+    is ALSO route_action's sole automatic-rerun trigger. So when it is the
+    NEWEST sha-stamped comment, an older genuine verdict for the SAME sha is
+    never resurrected to stand in for it here: doing so would let
+    lib/agora_pr_review.py::_idempotent_skip_conclusion silently absorb every
+    automatic rerun forever, because the skip never posts a new comment and
+    the newest comment therefore never changes — the tick keeps asking for a
+    rerun whose result it keeps discarding. A PR_NOT_READ sitting anywhere
+    ELSE in the history (an older sitting, since superseded by a later genuine
+    one) is skipped exactly like judge-unavailable always was.
     """
     if not head_sha or not comments:
         return None
-    candidates = []
-    for c in comments:
-        if (c.get("user") or {}).get("login", "") != _BOT_LOGIN:
-            continue
-        body = c.get("body") or ""
-        if not _agora_comment_reviews_sha(body, head_sha):
-            continue
-        # Judge-unavailable is retryable, not a settled verdict — never an
-        # idempotency key (else a transient judge outage permanently freezes
-        # the diff at REQUEST_CHANGES with no path to re-review).
-        if _JUDGE_UNAVAILABLE_RE.search(body):
-            continue
-        match = _VERDICT_RE.search(body)
-        verdict = _normalise_verdict(match.group(1)) if match else None
-        # #4058: the token form is retryable infra failure, exactly like the
-        # legacy prose banner skipped above — never an idempotency key, or a
-        # transient judge outage would freeze the SHA with no path to
-        # re-review when the judge recovers.
-        if verdict is None or verdict == JUDGE_UNAVAILABLE_TOKEN:
-            continue
-        candidates.append((c.get("created_at", ""), verdict))
-    if not candidates:
+    stamped = [v for c in comments if (v := _sha_stamped_verdict(c, head_sha)) is not None]
+    if not stamped:
         return None
-    # Newest genuine verdict wins (ISO-8601 timestamps sort lexicographically).
-    candidates.sort(key=lambda x: x[0], reverse=True)
-    return candidates[0][1]
+    # Newest sha-stamped comment first (ISO-8601 timestamps sort
+    # lexicographically) -- checked BEFORE filtering PR_NOT_READ out, so the
+    # loop guard below can see whether IT is the newest word on this commit.
+    stamped.sort(key=lambda x: x[0], reverse=True)
+    if stamped[0][1] == PR_NOT_READ_TOKEN:
+        return None
+    for _created_at, verdict in stamped:
+        if verdict and verdict != PR_NOT_READ_TOKEN:
+            return verdict
+    return None
+
+
+def pr_not_read_count_for_sha(comments: list[dict[str, Any]], head_sha: str) -> int:
+    """How many PR_NOT_READ sittings are stamped for exactly ``head_sha``.
+
+    GRIP#10214 item 2: counts every sha-stamped bot comment whose own verdict
+    token is PR_NOT_READ, not just the newest, so a cap can be enforced across
+    the whole retry history for this one commit. A new commit (a new head
+    SHA) starts at zero -- a push is a new problem, not more of the old one.
+    Pure, like the rest of this module: no I/O, reused by the tick wrapper to
+    decide when to stop workflow_dispatching a sitting that keeps failing the
+    same way (``PR_NOT_READ_RERUN_CAP``, ``ACTION_HOLD_FOR_HUMAN``).
+    """
+    if not head_sha or not comments:
+        return 0
+    return sum(
+        1 for c in comments
+        if (v := _sha_stamped_verdict(c, head_sha)) is not None and v[1] == PR_NOT_READ_TOKEN
+    )
+
+
+# GRIP#10241 item (b): ACTION_HOLD_FOR_HUMAN used to write only a log line, so
+# the one outcome meant for a person reached no person. The tick now posts ONE
+# PR comment for each commit it holds. This marker lets a later tick, which
+# keeps no state between runs, see that the notice is already there. The prefix
+# differs from HEAD_SHA_MARKER_PREFIX and the comment has no AGORA header, so no
+# reader of AGORA comments can take it for a verdict, whichever account posts it.
+HOLD_NOTICE_MARKER_PREFIX = "<!-- agora-tick-hold: "
+
+
+def hold_notice_marker(head_sha: str) -> str:
+    """The invisible marker of the hold notice about ``head_sha``."""
+    return f"{HOLD_NOTICE_MARKER_PREFIX}{head_sha}{_HEAD_SHA_MARKER_SUFFIX}"
+
+
+def hold_notice_posted(comments: list[dict[str, Any]], head_sha: str, tick_login: str) -> bool:
+    """True iff the tick already posted the hold notice for exactly ``head_sha``.
+
+    The tick posts as ``tick_login``, its signed-in account, or as the Actions
+    bot for a run in CI, so only a notice by one of those two counts. A comment
+    by anyone else that merely quotes the marker cannot silence a hold
+    (Speaker B on GRIP#10247). When the tick cannot name its account
+    (``tick_login`` empty), its own earlier notice goes unrecognised and a
+    person is told twice, which is the safer way to be wrong. The marker holds
+    the full SHA, so a notice about another commit never matches.
+    """
+    if not head_sha or not comments:
+        return False
+    marker = hold_notice_marker(head_sha)
+    posters = {login for login in (tick_login, _BOT_LOGIN) if login}
+    return any(
+        marker in (c.get("body") or "") and (c.get("user") or {}).get("login", "") in posters
+        for c in comments
+    )
+
+
+def hold_notice_body(head_sha: str, not_read_count: int) -> str:
+    """The PR comment the tick posts once when it holds ``head_sha`` for a person."""
+    reviews = "review" if not_read_count == 1 else "reviews"
+    return (
+        "## AGORA reviews held for a person\n\n"
+        f"{not_read_count} AGORA {reviews} of commit `{head_sha[:12]}` could not "
+        "read this pull request's own files (verdict PR NOT READ). A review "
+        "that cannot read the files fails the same way every time. So the AGORA "
+        "convergence tick no longer asks for new reviews of this commit.\n\n"
+        "To go on, find out why the review cannot read the files and fix that. "
+        "Then run the AGORA workflow by hand. A new commit starts afresh: the "
+        f"tick holds a commit only after {PR_NOT_READ_RERUN_CAP} reviews of it "
+        "have failed to read the files.\n\n"
+        f"{hold_notice_marker(head_sha)}\n"
+    )
 
 
 def verdict_exists_for_sha(comments: list[dict[str, Any]], head_sha: str) -> bool:

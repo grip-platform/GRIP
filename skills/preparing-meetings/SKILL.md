@@ -2,7 +2,6 @@
 name: preparing-meetings
 description: Rapid-turnaround meeting preparation with parallel research agents, contact dossiers, and structured talking points. Use when preparing for any meeting, call, or event.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/prep"

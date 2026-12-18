@@ -7,7 +7,6 @@ triggers:
   - design interface
   - /ui-complete
 version: 1.0.0
-effort: medium
 created: 2025-12-27
 integrates:
   - frontend-design@claude-plugins-official

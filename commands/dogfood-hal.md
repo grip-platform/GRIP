@@ -1,5 +1,5 @@
 ---
-description: Dogfood HAL across the stack -- probe the gateway on port 4010 and the grip-harness wiring. Probe-only: HAL wiring needs a dry run shown to the operator before it is applied, and the overnight loop prepares a brief for HAL, never an unattended PR.
+description: "Dogfood HAL across the stack -- probe the gateway on port 4010 and the grip-harness wiring. Probe-only: HAL wiring needs a dry run shown to the operator before it is applied, and the overnight loop prepares a brief for HAL, never an unattended PR."
 disable-model-invocation: false
 harness: universal
 ---

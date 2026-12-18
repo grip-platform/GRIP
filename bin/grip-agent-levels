@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# grip-agent-levels -- every agent's effort level, and the reason for it, from the agents' own files.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec "$here/bin/grip-py" "$here/lib/agent_levels.py" "$@"

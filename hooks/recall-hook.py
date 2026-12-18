@@ -87,7 +87,7 @@ def _is_commander_session() -> bool:
         ppid = os.getppid()
         result = subprocess.run(
             ["ps", "-o", "command=", "-p", str(ppid)],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
         cmd = result.stdout.strip()
         if "server:grip-channel" in cmd or "--no-session-persistence" in cmd:
@@ -98,13 +98,13 @@ def _is_commander_session() -> bool:
     try:
         result = subprocess.run(
             ["ps", "-o", "ppid=", "-p", str(ppid)],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
         grandppid = result.stdout.strip()
         if grandppid and grandppid != "1":
             result2 = subprocess.run(
                 ["ps", "-o", "command=", "-p", grandppid],
-                capture_output=True, text=True, timeout=2,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             )
             gcmd = result2.stdout.strip()
             if "grip-channel" in gcmd or "pm2" in gcmd.lower():

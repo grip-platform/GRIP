@@ -2,7 +2,6 @@
 name: dogfood-domain
 description: Adds a newly announced vendor model to the HAL and GRIP catalogues and wires its harness-in-a-harness capability without letting it become a default. Covers proving the model exists from vendor primary sources, separating documented from served from working, classifying the billing path, placing the catalogue and cost rows in both repositories (with parity tests that name any file still missing the id), and the traps that make a new generation silently miss every guard written for the last one - family prefixes, first-match ordering, the [1m] layer, client-version floors and point releases that collapse to their sibling's tokens. Use when a vendor announces a model GRIP should be able to reach, when a launch flag should resolve to it, or when an existing catalogue row for it needs auditing.
 status: Active
-effort: medium
 version: 1.2.0
 created: 2026-09-08
 updated: 2026-09-24

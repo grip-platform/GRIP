@@ -2,7 +2,8 @@
 name: sprint-loop-agent
 description: Autonomous agent that picks up GitHub issues labeled sprint-loop and executes them through the full scan-implement-PR-review-close cycle
 model: opus
-effort: max
+effort: high
+effort_reason: "Back to its level before an untested change to max on 2026-04-20."
 tier: 2
 tools:
   - Bash
@@ -71,7 +72,8 @@ If empty, report "No sprint-loop issues found" and exit.
 
 ### 2. Prioritize and CLAIM (PARAMOUNT — never skip)
 
-Sort by priority label (P0 > P1 > P2 > unlabeled), then by issue number ascending.
+The claim gate sorts by priority label (P0 > P1 > P2 > P3 > unlabeled), then by
+issue number ascending. GitHub's response order is not a priority order.
 
 **Do not pick the top of that list.** Other workers are reading the same backlog
 and will compute the same top item. Ask the claim gate which issue is yours:
@@ -87,7 +89,7 @@ gh issue list --label sprint-loop --state open --json number,title,labels --limi
   an open PR. Report "no unclaimed sprint-loop issues" and exit. Do NOT fall back
   to picking one anyway; that is precisely the failure this gate exists to stop.
 
-The gate walks the list in your priority order and hands back the first issue no
+The gate applies that priority order itself and hands back the first issue no
 one else is working, having taken an atomic lease on it
 (`lib/task_claims.py`, `cache/task-claims.json`). Two workers running this
 against the identical backlog get different issues.

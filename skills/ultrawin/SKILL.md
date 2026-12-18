@@ -2,7 +2,6 @@
 name: ultrawin
 description: Capstone autonomous-delivery meta-skill — fires GRIP's full power (recon → parallel implement/verify/AGORA-merge → specialist fleet → auto-deploy → report) to take a goal or the safe-auto backlog from intent to verified-merged wins, with maximum safe parallelism and zero theatre. Thin orchestrator — composes existing kernels, reimplements none.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /ultrawin

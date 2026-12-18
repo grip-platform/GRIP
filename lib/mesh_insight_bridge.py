@@ -39,6 +39,7 @@ except ImportError:  # imported/run as lib.X, so lib/ is not itself on sys.path
 _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
+from file_lock import LockTimeoutError, locked_append  # noqa: E402
 try:
     from claude_dir import get_claude_dir
     CLAUDE_DIR = get_claude_dir()
@@ -110,8 +111,12 @@ def _shield_public(text: str) -> str:
         return text  # fail-open: mesh keeps flowing even with no usable denylist
 
 
-def _append_jsonl(path: Path, record: dict) -> bool:
-    """flock-guarded atomic append of one JSON record. Fail-soft."""
+def _append_frame(path: Path, record: dict) -> bool:
+    """Append one frame to the mesh client's outbox. Fail-soft.
+
+    The client drains the file by renaming it and takes no lock, so this lock only
+    keeps two senders on this machine apart.
+    """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as fp:
@@ -124,6 +129,19 @@ def _append_jsonl(path: Path, record: dict) -> bool:
                 fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
         return True
     except OSError:
+        return False
+
+
+def _append_insight(path: Path, record: dict) -> bool:
+    """Append one record to insights.jsonl. Fail-soft.
+
+    ``locked_append`` holds the sidecar lock that lib/insights_learner.py holds while
+    it checks the same file for duplicates and adds to it.
+    """
+    try:
+        locked_append(path, json.dumps(record, ensure_ascii=False), timeout=10)
+        return True
+    except (OSError, LockTimeoutError):
         return False
 
 
@@ -193,7 +211,7 @@ def broadcast_insight(
         ensure_ascii=False,
     )
     frame = {"to": "broadcast", "kind": INSIGHT_KIND, "body": body}
-    return _append_jsonl(outbox_dir / f"{node}.jsonl", frame)
+    return _append_frame(outbox_dir / f"{node}.jsonl", frame)
 
 
 def ingest_insight(
@@ -238,4 +256,4 @@ def ingest_insight(
         "ingested": False,  # the existing KONO/learn pipeline ingests un-ingested entries
         "origin_machine": origin,
     }
-    return record["id"] if _append_jsonl(path, record) else None
+    return record["id"] if _append_insight(path, record) else None

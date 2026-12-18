@@ -2,7 +2,6 @@
 name: recursive-learning
 description: Learn from error patterns, generate skills to prevent recurrence, improve own learning algorithm - true recursive self-improvement
 status: Active
-effort: high
 priority: PARAMOUNT
 version: 1.1.0
 generation_date: 2025-01-14

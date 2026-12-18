@@ -2,35 +2,25 @@
 
 Extend Claude Code capabilities via Model Context Protocol (MCP) servers.
 
-## Installation Methods
+## Adding a Server
 
-### Method 1: Claude CLI (Recommended)
-
-```bash
-# Add stdio server
-claude mcp add --transport stdio <name> <command> [args...]
-
-# Add with JSON config (for env vars)
-claude mcp add-json <name> '{"command":"npx","args":["-y","@pkg/name"],"env":{"TOKEN":"value"}}'
-
-# Scopes
---scope user     # All projects (~/.claude.json)
---scope project  # Team shared (.mcp.json in project root)
---scope local    # Just this project (default)
-```
-
-### Method 2: /install-mcp Command
+A server that needs no secret:
 
 ```bash
-/install-mcp                  # Interactive mode
-/install-mcp github           # Specific server
+claude mcp add --scope user <name> -- npx -y <package>
 ```
 
-### Method 3: optim.sh
+A server that needs a token or another secret. Run this in your own terminal, outside Claude Code:
 
 ```bash
-./optim.sh install-mcp
+~/.claude/bin/grip-mcp-add example --secret EXAMPLE_TOKEN -- npx -y @example/server
 ```
+
+It asks for the secret and shows nothing as you type. Claude Code then reads the secret on standard input, so it is not in the command, the shell history or a chat. Never pass a secret with `-e`: other programs on the machine can read a command's arguments while it runs.
+
+`--scope user` keeps a server for all your projects, in `~/.claude.json`. `--scope project` writes `.mcp.json`, which everyone who has the repository can read, so put no secret there.
+
+`/install-mcp` walks through the same steps.
 
 ## Installed Servers
 
@@ -88,14 +78,6 @@ Structured reasoning for complex problems.
 - **Installation**: Clone from GitHub manually
 
 ## Configuration Files
-
-### Registry
-
-`~/.claude/mcp-registry.json`
-
-- Local catalogue of available MCP servers
-- Metadata: provider, priority, token savings, requirements
-- Updated manually or via self-improvement engine
 
 ### Active Configuration
 

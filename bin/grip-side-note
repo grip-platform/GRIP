@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# grip-side-note -- check a side-agent note's claims with fixed read-only
+# probes, record the session's verdicts in the private ledger, and report the
+# hold rate. Thin wrapper over lib/side_note.py, the engine behind the
+# /side-note skill.
+#
+#   grip-side-note check [FILE|-] [--json] [--budget SECONDS]
+#   grip-side-note record --note FILE --verdicts JSON [--actions JSON]
+#                         [--operator-verdict holds|does-not-hold] [--operator-words TEXT]
+#   grip-side-note score [--last N] [--json]
+#
+# Runs under the GRIP venv through bin/grip-py, never system python
+# (rules/never-system-python-for-grip.md). The module writes only its own
+# private ledger and reaches no signed-record writer, so it needs no
+# reexec_if_incapable. Root resolution mirrors bin/grip-continue-card: an
+# explicit CLAUDE_DIR wins when it carries the module, then this script's own
+# checkout, so a worktree runs its own lib. argv passes straight through.
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(dirname -- "$script_dir")"
+
+if [ -n "${CLAUDE_DIR:-}" ] && [ -f "${CLAUDE_DIR}/lib/side_note.py" ]; then
+  root="$CLAUDE_DIR"
+elif [ -f "${repo}/lib/side_note.py" ]; then
+  root="$repo"
+else
+  root="${CLAUDE_DIR:-$HOME/.claude}"
+fi
+
+exec "${root}/bin/grip-py" "${root}/lib/side_note.py" "$@"

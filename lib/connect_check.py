@@ -30,11 +30,12 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from lib.run_brakes import kill_group as _kill_group  # one group kill, shared with a team run's seats
 
 TMP_DIRNAME = ".connect-tmp"
 NO_DECRYPT = ("-c", "filter.git-crypt.smudge=cat", "-c", "filter.git-crypt.required=false")
@@ -273,19 +274,6 @@ class Finished:
 
     def facts(self) -> dict:
         return {"rc": self.rc, "reason": self.reason, "ms": int(self.seconds * 1000)}
-
-
-def _kill_group(proc: subprocess.Popen) -> None:
-    """Stop the process group this module started -- by its id, never a name match."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-            proc.wait(timeout=5)
-            return
-        except ProcessLookupError:
-            return
-        except subprocess.TimeoutExpired:
-            continue
 
 
 def _wait(proc: subprocess.Popen, start: float, timeout: float, should_stop, poll: float) -> str:

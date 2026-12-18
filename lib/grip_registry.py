@@ -5,8 +5,8 @@ GRIP Session Registry - Concurrency Detection for Parallel Sessions
 Manages active Claude Code sessions within a project to enable GRIP branching.
 When multiple sessions run simultaneously, each gets assigned a unique branch.
 
-Architecture:
-    ~/.claude/projects/{path}/grip/
+Architecture (the install is CLAUDE_DIR when it is set, else ~/.claude):
+    <install>/projects/{path}/grip/
     ├── active-sessions/
     │   ├── session-{uuid}.lock    # PID + timestamp + branch
     │   └── session-{uuid}.lock
@@ -37,14 +37,17 @@ import subprocess
 import sys
 from file_lock import FileLock
 from _compat import windows_pid_alive
-import time
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass, asdict
 from json_utils import safe_load_json
+from claude_dir import get_claude_dir
 
-CLAUDE_DIR = Path.home() / ".claude"
+# The install folder: CLAUDE_DIR when it is set, else the home folder's .claude.
+# lib/instance_serializer.py works it out the same way and builds this registry,
+# and the two keep their files in the same grip/ folder (GRIP#6821 part 14).
+CLAUDE_DIR = get_claude_dir()
 PROJECTS_DIR = CLAUDE_DIR / "projects"
 
 # NATO phonetic alphabet for branch names
@@ -101,15 +104,12 @@ def _resolve_session_id(claude_pid: int) -> str:
 # ~/.claude/lib first on sys.path, so every later import in the process loaded the
 # shared tree's copy, whichever branch it is on, even in a worktree or a test run of
 # another checkout; the tests then saw modules from the wrong tree.
+# There is no fallback: one that made the name from '/' and '.' alone gave a full
+# path on Windows, which pathlib joins as a folder outside projects/.
 _OWN_LIB = str(Path(__file__).resolve().parent)
 if _OWN_LIB not in sys.path:
     sys.path.insert(0, _OWN_LIB)
-try:
-    from path_encoding import encode_project_path
-except ImportError:
-    # Fallback if path_encoding not available
-    def encode_project_path(path: Path) -> str:
-        return str(path).replace("/", "-").replace(".", "-")
+from path_encoding import encode_project_path  # noqa: E402
 
 
 @dataclass

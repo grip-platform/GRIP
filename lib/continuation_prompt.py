@@ -19,20 +19,25 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
+
+from path_encoding import project_dir, project_dir_for_cwd
 
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", str(Path.home() / ".claude")))
 DEFAULT_OUTPUT = CLAUDE_DIR / "cache" / "continuation-prompt.md"
 
 
 def _get_git_state() -> dict:
-    """Get current git branch and recent commits."""
+    """Get the branch, the recent commits and the count of changed files of the
+    repository that holds CLAUDE_DIR. That is the GRIP install. It need not be
+    the project of the working folder, which the work brief and the two gh
+    calls describe.
+    """
     state = {"branch": "unknown", "recent_commits": [], "dirty_files": 0}
     try:
         r = subprocess.run(
             ["git", "branch", "--show-current"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             cwd=str(CLAUDE_DIR),
         )
         if r.returncode == 0:
@@ -40,7 +45,7 @@ def _get_git_state() -> dict:
 
         r = subprocess.run(
             ["git", "log", "--oneline", "-5", "--format=%h %s"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             cwd=str(CLAUDE_DIR),
         )
         if r.returncode == 0:
@@ -50,7 +55,7 @@ def _get_git_state() -> dict:
 
         r = subprocess.run(
             ["git", "status", "--porcelain"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             cwd=str(CLAUDE_DIR),
         )
         if r.returncode == 0:
@@ -68,7 +73,7 @@ def _get_open_prs() -> list[str]:
         r = subprocess.run(
             ["gh", "pr", "list", "--author", "@me", "--state", "open",
              "--json", "number,title", "--limit", "5"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
         )
         if r.returncode == 0:
             prs = json.loads(r.stdout)
@@ -84,7 +89,7 @@ def _get_open_issues() -> list[str]:
         r = subprocess.run(
             ["gh", "issue", "list", "--label", "sprint-loop", "--state", "open",
              "--json", "number,title", "--limit", "10"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
         )
         if r.returncode == 0:
             issues = json.loads(r.stdout)
@@ -94,27 +99,42 @@ def _get_open_issues() -> list[str]:
     return []
 
 
-def _read_memory_brief() -> str:
-    """Read current work focus from MEMORY.md."""
-    cwd = os.getcwd()
-    encoded = cwd.replace("/", "-").replace(".", "-")
-    mem_path = CLAUDE_DIR / "projects" / encoded / "memory" / "MEMORY.md"
-    if mem_path.exists():
-        content = mem_path.read_text()
-        # Extract just the Current Work section
-        lines = content.split("\n")
-        in_current = False
-        current_work = []
-        for line in lines:
-            if line.startswith("## Current Work"):
-                in_current = True
-                continue
-            if in_current and line.startswith("## ") and not line.startswith("## Current"):
-                break
-            if in_current:
-                current_work.append(line)
-        if current_work:
-            return "\n".join(current_work).strip()[:500]
+def _read_memory_brief(cwd: str | None = None) -> str:
+    """Read current work focus from the MEMORY.md of the project in ``cwd``.
+
+    ``cwd`` is the working folder when none is given. The shared encoder names
+    the project's folder as Claude Code does (GRIP#6821). A name made by hand
+    from '/' and '.' is a full path on Windows, and the join then left
+    ``projects/``: the brief came from a stray MEMORY.md beside the install
+    folder. With no ``cwd`` the working folder's real path names the folder
+    (path_encoding.project_dir_for_cwd): a process that PowerShell starts inside
+    a junction gets the junction's path, and the brief was empty (part 23).
+    The file is read as UTF-8, which is how it is written. A damaged
+    byte is replaced. A working folder, a project folder or a file that is not
+    there or cannot be read gives no brief. In each case the continuation
+    prompt is still made. Only OSError is caught: the ValueError of
+    project_dir marks an error in the code and stays loud.
+    """
+    try:
+        folder = project_dir(cwd, CLAUDE_DIR) if cwd is not None else project_dir_for_cwd(CLAUDE_DIR)
+        mem_path = folder / "memory" / "MEMORY.md"
+        content = mem_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    # Extract just the Current Work section
+    lines = content.split("\n")
+    in_current = False
+    current_work = []
+    for line in lines:
+        if line.startswith("## Current Work"):
+            in_current = True
+            continue
+        if in_current and line.startswith("## ") and not line.startswith("## Current"):
+            break
+        if in_current:
+            current_work.append(line)
+    if current_work:
+        return "\n".join(current_work).strip()[:500]
     return ""
 
 
@@ -186,20 +206,36 @@ def generate_prompt(
 
 
 def save_prompt(prompt: str, output_path: Path | None = None) -> Path:
-    """Save the continuation prompt to a file."""
+    """Save the continuation prompt to a file, as UTF-8 with its line ends as given.
+
+    With no encoding named, Windows wrote cp1252 and raised on a character
+    outside it, such as an arrow in a commit subject. With no newline argument,
+    Windows wrote each LF as CRLF.
+    """
     path = output_path or DEFAULT_OUTPUT
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(prompt)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(prompt)
     return path
 
 
-if __name__ == "__main__":
-    as_json = "--json" in sys.argv
+def main(argv: list[str] | None = None) -> None:
+    """The script's entry: make the prompt, then save and print it, or print it as JSON.
+
+    The output is made UTF-8 first. On Windows a pipe or a file is in the
+    locale's encoding, and a prompt with a character outside that encoding
+    stopped the print after the save.
+    """
+    from _compat import ensure_utf8_stdio
+
+    ensure_utf8_stdio()
+    args = sys.argv if argv is None else argv
+    as_json = "--json" in args
     output = None
-    if "--output" in sys.argv:
-        idx = sys.argv.index("--output")
-        if idx + 1 < len(sys.argv):
-            output = Path(sys.argv[idx + 1])
+    if "--output" in args:
+        idx = args.index("--output")
+        if idx + 1 < len(args):
+            output = Path(args[idx + 1])
 
     prompt = generate_prompt()
 
@@ -210,3 +246,7 @@ if __name__ == "__main__":
         print(f"Continuation prompt saved to: {path}")
         print("---")
         print(prompt)
+
+
+if __name__ == "__main__":
+    main()

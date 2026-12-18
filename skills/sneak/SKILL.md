@@ -7,7 +7,6 @@ description: >
   AFK or going to sleep and wants progress without commits, pushes, or
   public notifications.
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-04-17
 triggers:

@@ -2,7 +2,8 @@
 name: solid-enforcer
 description: Enforces SOLID principles for clean, maintainable object-oriented architecture
 model: sonnet
-effort: low
+effort: high
+effort_reason: "Judges code. It missed nothing at any level tested on 2026-12-14, but that test was too easy to clear low."
 tier: 2
 tools:
   - Read

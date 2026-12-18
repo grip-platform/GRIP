@@ -2,7 +2,6 @@
 name: insights-pipeline
 description: Run the insights-driven learning pipeline - detect patterns, generate skill proposals, extract red-team TODOs, and create GitHub issues. Use when running RSI loops or periodic quality checks.
 status: Active
-effort: medium
 version: 1.2.0
 triggers:
   - /detect-insights

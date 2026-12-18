@@ -2,7 +2,6 @@
 name: creating-form-input
 description: Documents Claude Code's form-input schema for AskUserQuestion — the typed question kinds choice, text and number — and the house contract that keeps every option explained after the schema stops requiring it. Use when a task needs typed or multi-field operator input, when an option list needs descriptions the newer schema marks optional, or when checking which of the two AskUserQuestion schemas a session was handed.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - typed or multi-field operator input

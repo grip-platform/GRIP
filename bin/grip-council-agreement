@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from claude_dir import get_claude_dir  # noqa: E402
+from claude_dir import get_claude_dir, install_dir  # noqa: E402
 from council_agreement import analyse, load_seals, rho_measurable  # noqa: E402
 
 DEFAULT_SEALS = "state/sovereign-council"
@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     grip = get_claude_dir()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seals", type=Path, default=grip / DEFAULT_SEALS)
-    parser.add_argument("--idr", type=Path, default=grip / DEFAULT_IDR)
+    parser.add_argument("--idr", type=Path, default=install_dir(grip) / DEFAULT_IDR)
     parser.add_argument("--reps", type=int, default=20000)
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)

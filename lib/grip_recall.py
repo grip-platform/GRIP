@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -165,24 +166,56 @@ def _read_active_state(project_path: str) -> dict[str, Any]:
     }
 
 
+def _plan_cached_epoch(data: dict) -> float | None:
+    """When the plan was cached, in epoch seconds, or None when no time is readable.
+
+    lib/plan-persistence.sh writes `cached_at` as ISO 8601 UTC
+    (`2026-12-15T21:39:49Z`). `timestamp` in epoch seconds is the older shape.
+    Reading only `timestamp` made every plan that writer cached print as
+    "plan too old (999h)", because 999 stood in for the missing key.
+    """
+    stamp = data.get("timestamp")
+    if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
+        return float(stamp)
+    cached_at = data.get("cached_at")
+    if not isinstance(cached_at, str):
+        return None
+    try:
+        when = datetime.fromisoformat(cached_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.timestamp()
+
+
 @_safe_read
 def _read_last_plan() -> dict[str, Any]:
-    """Read last plan if recent (<24h) and same project."""
+    """Read the last cached plan if it was cached less than 24 hours ago.
+
+    The cache holds the newest plan from any project. Nothing here compares
+    its project with the current one.
+    """
     plan_path = CLAUDE_DIR / "cache" / "last-plan.json"
     if not plan_path.exists():
         return {"ok": False, "error": "no cached plan"}
 
     data = json.loads(plan_path.read_text())
-    plan_ts = data.get("timestamp", 0)
-    age_hours = (time.time() - plan_ts) / 3600 if plan_ts else 999
+    cached = _plan_cached_epoch(data)
+    if cached is None:
+        return {"ok": False, "error": "the plan has no saved time"}
+    # A clock that ran ahead can save a time in the future: that is age 0, never
+    # a negative age.
+    age_hours = max(0.0, (time.time() - cached) / 3600)
 
     if age_hours > 24:
         return {"ok": False, "error": f"plan too old ({age_hours:.0f}h)"}
 
+    plan_id = data.get("plan_id") or "unnamed"
     return {
         "ok": True,
-        "plan_id": data.get("plan_id", "unknown"),
-        "name": data.get("name", "unnamed"),
+        "plan_id": plan_id,
+        "name": data.get("name") or plan_id,
         "age_hours": round(age_hours, 1),
         "step_count": len(data.get("steps", [])),
     }
@@ -384,7 +417,7 @@ def _read_recent_deltas(
     task_description: str, max_age_hours: float = 72,
 ) -> dict[str, Any]:
     """Search delta journal for recent context changes."""
-    from lib.context_delta import get_deltas_since
+    from context_delta import get_deltas_since
     cutoff = time.time() - (max_age_hours * 3600)
     deltas = get_deltas_since(cutoff, limit=20)
     return {"ok": True, "count": len(deltas), "deltas": deltas}
@@ -447,9 +480,16 @@ def _read_warm_memory(
 # ---------------------------------------------------------------------------
 
 def _read_active_sessions() -> dict[str, Any]:
-    """Live-session count via the heartbeat substrate (never budget-gated)."""
+    """Live-session count via the heartbeat substrate (never budget-gated).
+
+    Imported by bare name, like every sibling in this file: LIB_DIR is on
+    sys.path (top of file), while a `lib.`-qualified path imports only when the
+    folder above lib/ is on sys.path. Script mode (`python lib/grip_recall.py`,
+    how /recall runs it) never has that folder, so `lib.session_heartbeat`
+    always failed there.
+    """
     try:
-        from lib.session_heartbeat import get_active_sessions
+        from session_heartbeat import get_active_sessions
         sessions = get_active_sessions()
     except ImportError:
         # The call stays inside the guard: substrate code may itself raise
@@ -550,14 +590,13 @@ def recall_all(
         )
 
     elapsed = time.time() - t0
-    ok_count = sum(1 for k in ("instance", "achievements", "active_state",
-                                "last_plan", "genome", "kono", "history",
-                                "active_sessions", "warm_memory")
-                   if results[k]["ok"])
+    # Counted from the same table that ran the reads, so the count cannot list
+    # a part the table does not hold. _format_checklist prints one row per part.
+    ok_count = sum(1 for row in plan if results[row[0]]["ok"])
     results["_meta"] = {
         "elapsed": round(elapsed, 1),
         "ok_count": ok_count,
-        "total": 9,
+        "total": len(plan),
         "budget_mode": budget_mode,
     }
 
@@ -635,6 +674,11 @@ def _format_checklist(results: dict[str, Any]) -> list[str]:
     lines.append(_format_checklist_item(
         results["history"], "Recent history",
         lambda d: f"{d['entry_count']} entries, {d['session_count']} sessions"))
+
+    sessions = results.get("active_sessions", {"ok": False, "error": "not available"})
+    lines.append(_format_checklist_item(
+        sessions, "Active sessions",
+        lambda d: f"{d['count']} with a recent heartbeat"))
 
     warm = results.get("warm_memory", {"ok": False, "error": "not available"})
     lines.append(_format_checklist_item(
@@ -807,9 +851,15 @@ def _format_startup(results: dict[str, Any], project_path: str) -> str:
     _write_rules_if_stale(umb, instance, achievements, kono_memories, project_path)
 
     compact = umb.format_compact_brief(instance, achievements)
-    umb.inject_into_memory(project_path, compact)
+    injected = umb.inject_into_memory(project_path, compact)
 
-    return umb.format_brief(instance, achievements, kono_memories)
+    brief = umb.format_brief(instance, achievements, kono_memories)
+    if injected:
+        return brief
+    # The startup hook drops stderr, where the reason is, so the session has to hear
+    # of it here.
+    return (f"{brief}\n\n[memory] This project's MEMORY.md was not updated: it could not be "
+            "read or written, or another session held its lock.")
 
 
 # ---------------------------------------------------------------------------

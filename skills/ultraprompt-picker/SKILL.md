@@ -3,7 +3,6 @@ name: ultraprompt-picker
 description: On a fresh SessionStart, surface on-disk continuation briefs (ultraprompts) that haven't been executed and let the operator pick which to run via AskUserQuestion.
 command: /ultraprompt-picker
 status: active
-effort: medium
 triggers:
   - /ultraprompt-picker
   - "which ultraprompt should I run"

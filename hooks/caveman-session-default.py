@@ -73,12 +73,12 @@ The ban covers label-value fragments and forced empty sections.
 Every substantive report ENDS with one line naming what happens next and whose
 move it is: RECOMMENDED NEXT STEP (mine|yours|<named party>).
 The step is (yours) only for the four HALT classes or a standing carve-out.
-The classes are irreversible, fork, information gap and commercial, the carve-outs authority (a bootstrap-excepted PR) and danger (a security, secret or guardrail regression).
+The classes are irreversible, fork, information gap and commercial, the carve-outs authority (a bootstrap PR) and danger (a security, secret or guardrail regression).
 Irreversible covers a force-push, deleting data, a production deploy or change, a public post and spending money.
 An older ask line that CLAUDE.md supersedes is not doubt.
 Your own reversible step never gets "tell me to X and I'll do it" or "approve X" for something that happens anyway.
 
-An authority step is a bootstrap-excepted PR, a merge-machinery PR that changes merge decisions, or a switch reserved for him.
+An authority step is a bootstrap PR creating or widening merge authority or your autonomy, a merge-machinery PR changing merge decisions, or his reserved switch.
 A fork is a choice no instruction or ratified rule settles, and an information gap is a fact or credential only the operator can fill.
 Commercial covers pricing, terms, a contract or an invoice.
 A routine self-deploy an authorised merge sets off belongs to that merge, unless it cannot be undone.
@@ -98,6 +98,11 @@ AGORA-Green = Merge supersedes, for an ordinary PR, the interactive "human merge
 Commit Often and "Feature pushes auto-allowed" supersede the asks for a commit or a push to a working branch in .claude/CLAUDE.md rule 5 and skills/asking-users.
 None of those lines makes a step (yours), their delete, public-post, send and production-deploy rows stay irreversible, and nothing else there is superseded.
 A check-in they still call for, such as the three-step checkpoint, is asked mid-task the /hitl way, never parked as a (yours) closer.
+
+A file on the merge-authority list never makes a PR authority-class by itself.
+Judge the PR by its effect.
+When it leaves merge decisions and your own autonomy unchanged, merge it only on the full AGORA-green terms in CLAUDE.md.
+Those include a verdict on its current head, the Codex hold and the red-check rule.
 
 A genuine question is asked once in the recap prose, the /hitl way, not parked on the closer.
 Check the state first: a merged PR has no next step.
@@ -151,9 +156,9 @@ NON-NEGOTIABLE RAILS (no intensity setting overrides these):
    Relays include Slack, WhatsApp and Discord to V>> or clients. Those surfaces keep full plain English.
 
    Commit messages and PR bodies join in a second wave. Until then, they keep full plain English outside this STE scope.
-2. Auto-Clarity Override pauses compression for security warnings, irreversible-action confirmations and multi-step sequences where ambiguity risks harm.
+2. Auto-Clarity Override. Pause compression for security warnings, irreversible-action confirmations, and multi-step instructions where ambiguity risks harm.
    Irreversible actions include delete, force-push, drop table and prod deploy.
-   Use full prose when the operator is confused or repeats a question. Resume only after the critical section.
+   Use full prose whenever the operator is confused or repeats a question. Resume only after the critical section.
 
 The authority is rules/canonical-output-style.md. The preset is output-styles/grip-canonical.md.
 The per-session compression control is /caveman full, under skills/caveman."""
@@ -162,6 +167,19 @@ The per-session compression control is /caveman full, under skills/caveman."""
 #: The one line a compaction or a resume prints after the operator chose full prose.
 _FULL_PROSE = ("[FULL PROSE] The operator asked for full prose earlier in this session, and that choice "
                "stands. Every contract above still applies.")
+
+
+#: Printed instead of _DIRECTIVE when the harness already loads the grip-canonical
+#: output style as its own SessionStart preset (output-styles/grip-canonical.md), so
+#: this hook stops re-stating the same contract a second time. Checked clause by
+#: clause against the preset on 2026-12-09: every _DIRECTIVE instruction already has
+#: a matching preset clause, so nothing needed pinning into this short form verbatim.
+_SHORT_LINE = (
+    "[CANONICAL STYLE ACTIVE] Output style: grip-canonical. Authority: "
+    "rules/canonical-output-style.md. Full text: output-styles/grip-canonical.md. "
+    "Caveman stays a per-session opt-in (/caveman full); `normal mode` / `stop caveman` "
+    "/ `stop adhd mode` restores full prose."
+)
 
 
 #: Factor A of the STE trial (plans/ULTRAPLAN-2026-10-10-ste-improver-loop.md, S2
@@ -212,9 +230,133 @@ def ste_arm_text(env, session_id) -> str | None:
     return _STE_ARM if _import_lib("ste_hook").arms_of(session_id)["a"] else None
 
 
+def safe_arm_text(env, session_id) -> str | None:
+    """ste_arm_text(), or None on any failure. This runs first in main(),
+    before the directive prints -- an unguarded _import_lib("ste_hook") raise
+    here would unwind past that print and be swallowed by the bottom-of-file
+    `except Exception: sys.exit(0)`, costing the session the whole banner,
+    not just the arm line (AGORA review round 3, grip-platform/GRIP#10565)."""
+    try:
+        return ste_arm_text(env, session_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def safe_full_prose_kept(payload: dict) -> bool:
+    """full_prose_kept(), or False on any failure. This runs after the
+    directive prints, so a raise here cannot silence the banner itself --
+    guarded anyway, for the same reason and the same consistency."""
+    try:
+        return full_prose_kept(payload)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _project_dir(payload: dict) -> Path:
+    """The session's own working directory: the SessionStart payload's "cwd"
+    field when present, else this process's own cwd. Claude Code reports cwd
+    on SessionStart; the fallback only matters for a hand-built payload."""
+    cwd = payload.get("cwd")
+    return Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+
+
+def _read_output_style(path: Path) -> str | None:
+    """outputStyle from one settings file, or None when it is missing,
+    unreadable, not valid JSON, or carries no string value there."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = data.get("outputStyle") if isinstance(data, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def effective_output_style(claude_dir: Path, project_dir: Path) -> str | None:
+    """The outputStyle this session actually renders under, by Claude Code's
+    own file precedence -- project local, then shared project, then user
+    (https://code.claude.com/docs/en/settings.md#settings-precedence).
+    Managed settings and a --settings session override rank above all three
+    and are outside a hook's reach; this resolves only the three settings
+    FILES a hook can read. None when none of them sets a valid string value --
+    the caller treats that as "not grip-canonical" and falls back to the full
+    directive, the fail-safe default, never silence."""
+    for path in (
+        project_dir / ".claude" / "settings.local.json",
+        project_dir / ".claude" / "settings.json",
+        claude_dir / "settings.json",
+    ):
+        value = _read_output_style(path)
+        if value is not None:
+            return value
+    return None
+
+
+#: The two safety rails the preset must still carry verbatim for the short
+#: line to stand in for the full directive -- a same-named preset file that
+#: has been emptied, rewritten, or left stale by an old install must not
+#: short-circuit the rails away. tests/test_caveman_banner_points_at_preset.py
+#: separately proves every rail LINE in _DIRECTIVE's own rails section
+#: appears word for word in output-styles/grip-canonical.md, so the two
+#: copies cannot silently drift apart (AGORA review round 3).
+_RAIL_MARKERS = (
+    "Rule 17 (Plain Language, PARAMOUNT) wins on substance",
+    "Auto-Clarity Override",
+)
+
+
+def _preset_carries_the_rails(style: str, claude_dir: Path, project_dir: Path) -> bool:
+    """Whether Claude Code would find style's preset file, at either
+    documented output-style location -- user (<claude_dir>/output-styles/) or
+    project (<project_dir>/.claude/output-styles/) -- AND every copy that exists
+    still carries both _RAIL_MARKERS verbatim. When both copies exist, Claude
+    Code renders one of them and this hook cannot see which, so an intact copy
+    must not vouch for a gutted one (AGORA review, grip-platform/GRIP#10565).
+    A style name with no file behind it, a copy missing a rail, or a copy that
+    exists but cannot be read must not short-circuit the full directive away."""
+    name = f"{style}.md"
+    texts = []
+    for candidate in (
+        claude_dir / "output-styles" / name,
+        project_dir / ".claude" / "output-styles" / name,
+    ):
+        try:
+            texts.append(candidate.read_text(encoding="utf-8"))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, UnicodeDecodeError):
+            return False
+    return bool(texts) and all(
+        all(marker in text for marker in _RAIL_MARKERS) for text in texts)
+
+
+def directive_text(claude_dir: Path, project_dir: Path) -> str:
+    """_SHORT_LINE only when the effective output style is exactly
+    "grip-canonical" AND that preset's own file, carrying both safety rails
+    verbatim, exists where Claude Code would load it from; _DIRECTIVE (the
+    full text) for every other case -- another style, no file setting one, or
+    a preset file with a rail missing or gone stale."""
+    style = effective_output_style(claude_dir, project_dir)
+    if style == "grip-canonical" and _preset_carries_the_rails(style, claude_dir, project_dir):
+        return _SHORT_LINE
+    return _DIRECTIVE
+
+
+def safe_directive_text(payload: dict) -> str:
+    """directive_text(), or the full directive on any failure resolving the
+    install directory, the project directory, or reading a settings file --
+    the fail-safe default this hook has always had. Nothing before this point
+    has decided which text to print, so a raise here must still reach the
+    full contract, never silence (AGORA review, grip-platform/GRIP#10565)."""
+    try:
+        claude_dir = _import_lib("claude_dir").get_claude_dir()
+        return directive_text(claude_dir, _project_dir(payload))
+    except Exception:  # noqa: BLE001
+        return _DIRECTIVE
+
+
 def main() -> None:
     payload = _payload()
-    arm = ste_arm_text(os.environ, payload.get("session_id"))
+    arm = safe_arm_text(os.environ, payload.get("session_id"))
     if arm:
         print(arm, flush=True)
 
@@ -227,8 +369,8 @@ def main() -> None:
     if marker.exists():
         return
 
-    print(_DIRECTIVE, flush=True)
-    if full_prose_kept(payload):
+    print(safe_directive_text(payload), flush=True)
+    if safe_full_prose_kept(payload):
         print(_FULL_PROSE, flush=True)
 
 

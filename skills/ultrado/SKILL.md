@@ -415,19 +415,10 @@ This is a per-dispatch call argument, not this skill's own frontmatter
 dispatches). `skills/dispatch/SKILL.md` and `rules/agent-dispatch-protocol.md`
 carry the general form of this mapping for any skill that dispatches agents.
 
-> **Caveat (2026-10-10): `CLAUDE_CODE_EFFORT_LEVEL` overrides per-dispatch
-> effort.** Claude Code's [subagent effort
-> documentation](https://code.claude.com/docs/en/sub-agents#choose-an-effort-level)
-> states that this environment variable takes precedence over both the
-> subagent definition's `effort` field and the per-invocation parameter.
-> GRIP's shipped `settings.json` pins `CLAUDE_CODE_EFFORT_LEVEL=max`
-> (enforced by `scripts/grip-health-check.sh`), so the FAST→`low` and
-> CAREFUL→`high` mappings in the table above are currently overridden —
-> every dispatched agent runs at `max`. This is a known conflict
-> (`CLAUDE.md` § "Effort and a newly released model"); V>> has not yet
-> decided which should win. Until the health-check requirement is relaxed
-> or the variable is cleared, the per-dispatch mapping documents the
-> *intended* behaviour but does not take effect in practice.
+> **This mapping takes effect since 2026-12-13.** Until then GRIP set
+> `CLAUDE_CODE_EFFORT_LEVEL=max`, which overrides every agent's level, so each
+> dispatched agent ran at `max`. V>> chose to keep `max` for the main session only
+> (GRIP#10639). If a machine sets that variable again, the mapping stops working.
 
 #### Recursive Depth (Full-Converge Pattern)
 

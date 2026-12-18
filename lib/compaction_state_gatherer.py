@@ -14,10 +14,12 @@ Every gather function is fail-safe: returns None on any error.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,7 @@ if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
 
 from json_utils import safe_load_json, safe_save_json
+from path_encoding import project_dir
 
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", os.path.expanduser("~/.claude")))
 
@@ -108,17 +111,29 @@ def gather_kono_top(limit: int = 5) -> list[str]:
         return []
 
 
+def _project_folder() -> Path:
+    """The folder Claude Code keeps for the working directory, under projects/.
+
+    Named with the shared encoder (GRIP#6821). The name this replaces was made
+    by hand from '/' and '.' only. For a Windows path it stayed absolute, so
+    the join left projects/ and the two readers below found nothing.
+    """
+    return project_dir(os.getcwd(), CLAUDE_DIR)
+
+
 def gather_active_work() -> str | None:
-    """Read MEMORY.md GRIP-BRIEF section for generation, branch, remaining, blockers."""
+    """Read MEMORY.md GRIP-BRIEF section for generation, branch, remaining, blockers.
+
+    A byte that is not valid UTF-8 is read as one replacement character, so it costs
+    that character. It costs a whole line of the brief when it falls inside the word
+    that line starts with ("Gen", "**Remaining" or "**Blockers"), and the brief itself
+    when it falls inside one of the two markers.
+    """
     try:
-        memory_path = CLAUDE_DIR / "projects"
-        # Find the project memory
-        cwd = os.getcwd()
-        encoded = cwd.replace("/", "-").replace(".", "-")
-        mem_file = memory_path / encoded / "memory" / "MEMORY.md"
+        mem_file = _project_folder() / "memory" / "MEMORY.md"
         if not mem_file.exists():
             return None
-        content = mem_file.read_text()
+        content = mem_file.read_text(encoding="utf-8", errors="replace")
         # Extract GRIP-BRIEF section
         match = re.search(
             r"<!-- GRIP-BRIEF-START -->(.*?)<!-- GRIP-BRIEF-END -->",
@@ -158,7 +173,7 @@ def _resolve_cc_pid() -> str:
         ppid = os.getppid()
         result = subprocess.run(
             ["ps", "-o", "ppid=", "-p", str(ppid)],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", timeout=2,
         )
         gppid = result.stdout.strip()
         if gppid and gppid != "1":
@@ -169,18 +184,23 @@ def _resolve_cc_pid() -> str:
 
 
 def gather_active_mode() -> str | None:
-    """Read active mode, preferring per-session file keyed on CC PID."""
+    """Read active mode, preferring per-session file keyed on CC PID.
+
+    Both reads stay strict, unlike the reads of the brief and of the history. The file
+    holds one mode name, written whole at each activation (lib/mode-loader.sh), and a
+    name with a replaced character would name a mode that does not exist.
+    """
     try:
         cc_pid = _resolve_cc_pid()
         if cc_pid:
             grip_tmp = os.environ.get("GRIP_TMP_DIR", os.environ.get("TMPDIR", "/tmp"))
             session_file = Path(grip_tmp) / f"grip-session-mode-{cc_pid}"
             if session_file.exists():
-                return session_file.read_text().strip() or None
+                return session_file.read_text(encoding="utf-8").strip() or None
         path = CLAUDE_DIR / ".active-mode"
         if not path.exists():
             return None
-        return path.read_text().strip() or None
+        return path.read_text(encoding="utf-8").strip() or None
     except Exception:
         return None
 
@@ -188,19 +208,19 @@ def gather_active_mode() -> str | None:
 def gather_sprint_focus() -> list[str]:
     """Read latest instance JSON next_up field for remaining items."""
     try:
-        cwd = os.getcwd()
-        encoded = cwd.replace("/", "-").replace(".", "-")
-        grip_dir = CLAUDE_DIR / "projects" / encoded / "grip"
+        grip_dir = _project_folder() / "grip"
         index_file = grip_dir / "index.json"
         if not index_file.exists():
             return []
         index = safe_load_json(index_file)
         if index is None:
             return []
-        instances = index.get("instances", [])
-        if not instances:
+        from next_step_block import select_latest_instance
+
+        # The newest entry by serialized_at, not the last one (GRIP#10181).
+        latest = select_latest_instance(index.get("instances", []))
+        if not latest:
             return []
-        latest = instances[-1]
         inst_file = grip_dir / f"{latest['instance_id']}.json"
         inst = safe_load_json(inst_file)
         if inst is None:
@@ -275,28 +295,34 @@ def gather_caffeinate() -> bool:
         return False
 
 
+def _fitness_of(line: str) -> float | None:
+    """The avg_fitness of one history line, or None when float() makes no finite number
+    of what the line holds there. Every exception is caught here, and not only the
+    ValueError, TypeError and KeyError of an ordinary bad line: a number too large for a
+    float raises OverflowError, and a value nested too deep raises RecursionError. So one
+    bad line never costs the others."""
+    try:
+        fitness = float(json.loads(line)["avg_fitness"])
+    except Exception:
+        return None
+    return fitness if math.isfinite(fitness) else None
+
+
 def gather_genome_trend() -> str | None:
-    """Read last 3 entries from genome-history.jsonl, compute trend arrow."""
+    """Read last 3 entries from genome-history.jsonl, compute trend arrow.
+
+    The whole file is read from its start, and only the last three lines that hold text
+    are kept. A byte that is not valid UTF-8 is read as one replacement character. A line
+    among the last three that gives no finite number is left out, and the trend needs two
+    that do.
+    """
     try:
         path = CLAUDE_DIR / "cache" / "genome-history.jsonl"
         if not path.exists():
             return None
-        # Read last 3 lines efficiently
-        lines = []
-        with open(path, "r") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    lines.append(line)
-        if len(lines) < 2:
-            return None
-        recent = lines[-3:] if len(lines) >= 3 else lines[-2:]
-        fitnesses = []
-        for line in recent:
-            entry = json.loads(line)
-            fitness = entry.get("avg_fitness")
-            if fitness is not None:
-                fitnesses.append(float(fitness))
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            recent = deque((line for line in map(str.strip, f) if line), maxlen=3)
+        fitnesses = [fitness for fitness in map(_fitness_of, recent) if fitness is not None]
         if len(fitnesses) < 2:
             return None
         delta = fitnesses[-1] - fitnesses[0]

@@ -1,5 +1,5 @@
 ---
-description: Dogfood HAPPI across the stack -- check the happi runtime is on PATH (bash ~/.hal/HAPPI.md install), round-trip a real version envelope, confirm the HAL runtime source, and prove the install fixed point.
+description: Dogfood HAPPI across the stack -- check the happi runtime is on PATH (bash ~/.hal/happi.md install), round-trip a real version envelope, confirm the HAL runtime source, and prove the install fixed point.
 disable-model-invocation: false
 harness: universal
 ---
@@ -19,6 +19,6 @@ bin/grip-stack-dogfood status --product happi [--require-installed]
 bin/grip-stack-dogfood prove  --product happi
 ```
 
-HAPPI installs with one external step: `bash ~/.hal/HAPPI.md install` (puts
+HAPPI installs with one external step: `bash ~/.hal/happi.md install` (puts
 `happi` on PATH). It is probe-only in the framework, so `install` reports the
 step rather than running it.

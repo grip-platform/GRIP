@@ -2,7 +2,8 @@
 name: grasp-enforcer
 description: Enforces GRASP principles for proper responsibility assignment in object-oriented design
 model: opus
-effort: low
+effort: high
+effort_reason: "Judges code. Not tested yet."
 tier: 2
 tools:
   - Read

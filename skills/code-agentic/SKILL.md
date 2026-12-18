@@ -1,7 +1,6 @@
 ---
 name: code-agentic
 description: Agentic execution protocols for Claude Code with verification gates, rollback mechanisms, and confidence thresholds. Triggers on any destructive or high-risk operations.
-effort: high
 status: Active
 version: 1.0.0
 triggers:

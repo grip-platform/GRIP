@@ -2,7 +2,6 @@
 name: sprint
 description: Wrapper around /rsi-optimal that defers per-wave shipping and produces a single delivery PR at sprint end. Composition only — calls rsi-optimal with --no-ship, then runs /auto-ship once for the batched delivery. Use when you want N hours of work to land as ONE PR instead of N per-wave PRs.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - /sprint

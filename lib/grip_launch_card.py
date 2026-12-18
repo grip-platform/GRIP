@@ -37,12 +37,17 @@ from pathlib import Path
 _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
+from claude_dir import install_dir  # noqa: E402
 
 GRIP = Path(os.environ.get("CLAUDE_DIR", str(Path.home() / ".claude")))
 WIDTH = 78
 
-IDR_PATH = GRIP / "state/precog/idr.jsonl"
-CONTEXT_PATH = GRIP / "state/precog/context.jsonl"
+# A linked worktree's own idr.jsonl/context.jsonl are empty (state/ is
+# gitignored); the chain band must re-walk the chain the worktree's writes
+# actually land on, which is its install's.
+_CHAIN_ROOT = install_dir(GRIP)
+IDR_PATH = _CHAIN_ROOT / "state/precog/idr.jsonl"
+CONTEXT_PATH = _CHAIN_ROOT / "state/precog/context.jsonl"
 ANCHOR_PATH = GRIP / "state/crypto-anchor/decision-chain-anchor-latest.json"
 WAKE_PATH = GRIP / "state/inception/wake-latest.json"
 CARD_PATH = GRIP / "state/launch-card/latest.txt"

@@ -1,7 +1,6 @@
 ---
 name: design-principles
 description: Unified software design principles - SOLID, GRASP, DRY, KISS, YAGNI, YSH, BIG-O. Apply when designing, reviewing, or refactoring code architecture. YSH (You Should Have) is the dialectical inverse of YAGNI. BIG-O enforces algorithmic complexity awareness.
-effort: high
 triggers:
   - class design
   - architecture review

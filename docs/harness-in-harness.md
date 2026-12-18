@@ -241,10 +241,10 @@ body to chat-completions and drops `thinking` / `output_config` /
 `cache_control`, so full-fidelity Claude Code → HAL → Moonshot is that PR's
 deliverable, not this one's; and Claude Code applies a settings-file `env`
 value over the launch environment (Anthropic settings reference, `env`: "A
-value here overwrites the same variable exported in your shell"), so GRIP's
-shipped `settings.json` pin `CLAUDE_CODE_EFFORT_LEVEL=max` overwrites the
-family's effort — the launcher names the pin on stderr rather than
-pretending the level arrived. Launch surfaces: `lib/shell-functions.sh`
+value here overwrites the same variable exported in your shell"), so a
+`CLAUDE_CODE_EFFORT_LEVEL` in `settings.json` overwrites the family's effort,
+and the launcher names it on stderr. GRIP set that variable itself until
+2026-12-13. Launch surfaces: `lib/shell-functions.sh`
 (`gogrip`), `bin/gg++`, `lib/grip_launch_args.py` (`--help`); seams:
 `bin/grip` (`_grip_family_env`, `_grip_codex_direct_env`) and
 `lib/grip_harness_family.py` (`claude_env`, `claude_env_lines`,

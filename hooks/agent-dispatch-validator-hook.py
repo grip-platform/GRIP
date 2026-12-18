@@ -281,7 +281,9 @@ def _canonical_runner(args: list, timeout: float = 8.0) -> tuple:
     Tests patch HOOK._canonical_runner with a zero-network fake.
     """
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(
+            args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
+        )
         return p.returncode, p.stdout, p.stderr
     except Exception as exc:  # noqa: BLE001 — fail-safe boundary
         return 1, "", repr(exc)

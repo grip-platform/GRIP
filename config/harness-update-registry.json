@@ -1,0 +1,28 @@
+{
+  "_comment": "Harness update registry for bin/harness-fleet-updater. kind: brew-cask | brew-formula | npm | git | native | run. procs: process names/patterns that block the update while running (fail-safe bias: skip, retry next night).",
+  "harnesses": [
+    {"name": "claude-code",       "kind": "brew-cask",    "pkg": "claude-code@latest", "procs": ["claude"]},
+    {"name": "codex",             "kind": "brew-cask",    "pkg": "codex",               "procs": ["codex"]},
+    {"name": "aider",             "kind": "brew-formula", "pkg": "aider",               "procs": ["aider"]},
+    {"name": "opencode",          "kind": "brew-formula", "pkg": "opencode",            "procs": ["opencode"]},
+    {"name": "pi",                "kind": "native",       "bin": "pi",                  "update_cmd": "pi update --self", "procs": ["pi", "pi-coding-agent"]},
+    {"name": "gemini",            "kind": "npm",          "pkg": "@google/gemini-cli",  "procs": ["gemini"]},
+    {"name": "amp",               "kind": "npm",          "pkg": "@sourcegraph/amp",    "procs": ["amp"]},
+    {"name": "copilot",           "kind": "npm",          "pkg": "@github/copilot",     "procs": []},
+    {"name": "qwen-code",         "kind": "npm",          "pkg": "@qwen-code/qwen-code", "procs": ["qwen"]},
+    {"name": "bailian-cli",       "kind": "npm",          "pkg": "bailian-cli",         "procs": ["bl"]},
+    {"name": "cline",             "kind": "npm",          "pkg": "cline",               "procs": ["cline"]},
+    {"name": "kilocode",          "kind": "npm",          "pkg": "@kilocode/cli",       "procs": ["kilocode", "kilo"]},
+    {"name": "droid",             "kind": "npm",          "pkg": "droid",               "procs": ["droid"]},
+    {"name": "openclaw",          "kind": "npm",          "pkg": "openclaw",            "procs": ["openclaw"]},
+    {"name": "rea-agents",        "kind": "npm",          "pkg": "rea-agents",          "procs": ["rea-agents", "rea"]},
+    {"name": "continuedev",       "kind": "npm",          "pkg": "@continuedev/cli",    "procs": ["cn", "continuedev"]},
+    {"name": "crush",             "kind": "npm",          "pkg": "@charmland/crush",    "procs": ["crush"]},
+    {"name": "codewhale",         "kind": "npm",          "pkg": "codewhale",           "procs": ["codewhale", "codew"]},
+    {"name": "hermes",            "kind": "native",       "bin": "hermes",              "update_cmd": "hermes update --yes", "procs": ["hermes", "hermes-agent"]},
+    {"name": "agy",               "kind": "native",       "bin": "agy",                 "update_cmd": "agy update", "procs": ["agy"]},
+    {"name": "deepseek-harness",  "kind": "git",          "dir": "~/deepseek-harness",  "procs": [], "deps": "pnpm install --frozen-lockfile"},
+    {"name": "hal",               "kind": "git",          "dir": "~/.hal",              "procs": [], "skip_if_procs": ["hal-gateway", "wire.4011", "hal.*serve"], "skip_if_ports": [4010, 4011]},
+    {"name": "grip",              "kind": "run",          "procs": [], "label": "shared-tree", "cmds": ["bash __GRIPDIR__/bin/grip-tree-sync --shared", "bash __GRIPDIR__/bin/grip-pi-bridge"]}
+  ]
+}

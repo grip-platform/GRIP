@@ -2,7 +2,6 @@
 name: creating-skills
 description: Guided skill creation with PARAMOUNT quality gates. Enforces skill-creation-best-practices automatically. Use when creating new skills or invoking /create-skill.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-01-03
 generation: 227

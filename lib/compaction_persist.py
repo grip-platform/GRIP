@@ -24,6 +24,13 @@ import re
 import sys
 from pathlib import Path
 
+# Ensure lib/ is on sys.path for sibling imports
+_lib_dir = str(Path(__file__).resolve().parent)
+if _lib_dir not in sys.path:
+    sys.path.insert(0, _lib_dir)
+
+from path_encoding import project_dir  # noqa: E402
+
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
 
 # --- Fact Extraction ---
@@ -347,14 +354,13 @@ def should_persist(message_count: int, threshold: int = 50) -> bool:
 
 
 def _find_latest_session(project_path: str | None = None) -> str | None:
-    """Find the most recent non-agent session JSONL file."""
-    if project_path:
-        encoded = project_path.replace("/", "-").replace(".", "-")
-    else:
-        cwd = os.getcwd()
-        encoded = cwd.replace("/", "-").replace(".", "-")
+    """Find the most recent non-agent session JSONL file.
 
-    proj_dir = CLAUDE_DIR / "projects" / encoded
+    The folder is named with the shared encoder (GRIP#6821). The name this
+    replaces was made by hand from '/' and '.' only. For a Windows path it
+    stayed absolute, the join left projects/, and no session was found.
+    """
+    proj_dir = project_dir(project_path or os.getcwd(), CLAUDE_DIR)
     if not proj_dir.exists():
         return None
 
@@ -367,14 +373,8 @@ def _find_latest_session(project_path: str | None = None) -> str | None:
     return str(jsonl_files[0]) if jsonl_files else None
 
 
-def _get_memory_path(project_path: str | None = None) -> str:
-    """Get the session-context.md path for the current project."""
-    if project_path:
-        encoded = project_path.replace("/", "-").replace(".", "-")
-    else:
-        cwd = os.getcwd()
-        encoded = cwd.replace("/", "-").replace(".", "-")
-
+def _get_memory_path() -> str:
+    """The session-context.md path. One file serves every project."""
     return str(CLAUDE_DIR / "rules" / "session-context.md")
 
 
@@ -445,7 +445,7 @@ def main() -> int:
         return 0
 
     # Persist
-    memory_path = _get_memory_path(args.project)
+    memory_path = _get_memory_path()
     new_facts = persist_facts(facts, memory_path)
 
     if new_facts:

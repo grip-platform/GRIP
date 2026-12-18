@@ -13,9 +13,10 @@ unknown name degrading to fewer capabilities, never more.
 
 ``rules/full-power-stop-override.md`` pulls the other way, and both hold here:
 inspection tools read bytes the agent can already read with ``cat``, ``nm`` or
-``otool``, so they are NOT gated; the lock sits on execution and bulk writes,
-and it is one operator-owned switch (``GRIP_REA_ALLOW_RUNTIME=1``), not a
-buried permission prompt. Target authorisation (own or authorised targets
+``otool``, so they are NOT gated. Execution and bulk writes ask for explicit
+operator approval in an interactive session. A launch the operator already
+trusts can instead carry ``GRIP_REA_ALLOW_RUNTIME=1``. Bypass mode cannot ask,
+so the hook still denies there. Target authorisation (own or authorised targets
 only) is the conduct rule in ``skills/reverse-engineering/SKILL.md`` -- a
 legal judgement a path check cannot make.
 
@@ -56,8 +57,8 @@ PREFIX = "mcp__rea__"
 RUNTIME_SWITCH = "GRIP_REA_ALLOW_RUNTIME"
 
 # Tools that run the target, a browser, an Electron app or a live UI session,
-# or bulk-extract an untrusted archive onto disk. Denied unless the operator
-# set RUNTIME_SWITCH=1 for the launch.
+# or bulk-extract an untrusted archive onto disk. The hook asks interactively,
+# allows a trusted launch with RUNTIME_SWITCH=1, and denies in bypass mode.
 RUNTIME_TOOLS = frozenset({
     "capture_browser_scenario",
     "capture_electron_scenario",
@@ -171,7 +172,7 @@ def bare_name(tool: str) -> str:
 
 
 def tool_class(tool: str) -> str:
-    """One of ``read`` (allowed), ``runtime`` (switch-gated), ``unknown`` (denied)."""
+    """One of ``read``, ``runtime`` (approval/switch-gated) or ``unknown``."""
     name = bare_name(tool)
     if name in RUNTIME_TOOLS:
         return "runtime"
@@ -191,9 +192,10 @@ def is_legal_tool_call(tool: str, args: dict, context: dict) -> bool:
     kept for the AutoHarness signature (a future per-argument rule plugs in
     here without changing callers).
 
-    "Legal" here means allowed by this tool-classification policy -- read-class,
-    runtime-class behind the operator switch, or an unknown name denied. It is
-    NOT the authorisation/lawfulness judgement the module docstring delegates to
+    "Legal" here means allowed without any further hook decision -- read-class,
+    or runtime-class behind the operator switch. The hook adds interactive
+    approval above this boolean floor. An unknown name is denied. This is NOT
+    the authorisation/lawfulness judgement the module docstring delegates to
     the skill's conduct gate: whether the target is the operator's own or
     authorised is a question a path check cannot answer, and this predicate does
     not attempt it."""
@@ -205,15 +207,29 @@ def is_legal_tool_call(tool: str, args: dict, context: dict) -> bool:
     return False
 
 
+def approval_reason(tool: str) -> str:
+    """Why the hook asks; emitting this reason is not an approval record."""
+    name = bare_name(tool)
+    return (
+        f"[GRIP] REA tool '{name}' runs a target, a browser or a live UI "
+        f"session, or bulk-extracts an untrusted archive. Explicit operator "
+        f"approval is required. For a trusted full-tool launch, use "
+        f"{RUNTIME_SWITCH}=1 claude --mcp-config mcp-servers/rea/mcp.json "
+        f"(lib/rea_tool_policy.py RUNTIME_TOOLS)."
+    )
+
+
 def deny_reason(tool: str) -> str:
-    """The sentence the gate prints: what was refused, and the way out."""
+    """The sentence the gate prints when it cannot ask, plus the way out."""
     name = bare_name(tool)
     if tool_class(tool) == "runtime":
         return (
             f"[GRIP] REA tool '{name}' runs a target, a browser or a live UI "
-            f"session, or bulk-extracts an untrusted archive. It is denied "
-            f"unless the operator launches with {RUNTIME_SWITCH}=1 "
-            f"(lib/rea_tool_policy.py RUNTIME_TOOLS)."
+            f"session, or bulk-extracts an untrusted archive. This permission "
+            f"mode does not provide a confirmed interactive approval prompt, "
+            f"so the call is denied. Re-launch interactively for per-call approval, or use "
+            f"{RUNTIME_SWITCH}=1 claude --mcp-config mcp-servers/rea/mcp.json "
+            f"for a trusted full-tool launch (lib/rea_tool_policy.py RUNTIME_TOOLS)."
         )
     return (
         f"[GRIP] REA tool '{name}' is not classified in lib/rea_tool_policy.py "

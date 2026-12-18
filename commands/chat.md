@@ -67,6 +67,7 @@ bye child                     # child-mode-specific exit
 ## Related
 
 - `/voice` — Claude Code's native speech-to-text input (users press this to talk to GRIP)
+- `/talk` — a spoken conversation with every sound kept on this Mac (`skills/talk/SKILL.md`); use it when the audio must not reach an outside service
 - `scripts/grip-speak.py` — TTS engine with profile system
 - `skills/voice-chatting/SKILL.md` — full skill documentation
 - `drafts/research-zero-cost-socket-frontend.md` — research backlog for exposing this as a zero-cost socket to external frontends

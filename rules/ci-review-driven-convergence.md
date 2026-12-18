@@ -135,6 +135,61 @@ false positive is that case -- do not loop forever against a broken reviewer,
 and do not hand the merge to the operator either. Escalation is for a real
 blocker, or for one of the dangers Rule 7 names.
 
+A real but minor finding is neither. After round three it follows the stop rule
+below.
+
+## Stop rule for review rounds (V>>, 2026-12-12)
+
+A round is one pushed head and every review of it, from Codex and AGORA together.
+The rest of this file calls the same thing a fix iteration.
+
+1. In rounds one to three, test each finding and fix every one that holds.
+2. From round four, fix only a serious finding in the pull request. A serious
+   finding weakens security or exposes a secret, loses or falsifies a record, or
+   breaks something that people use today. This step is the one exception to
+   "Real issue → fix" in the R0 discipline above.
+3. Take the reviewer's rating as the floor. A finding behind a REQUEST_CHANGES,
+   or one that Codex rates P0 or P1, is serious. So is one that you cannot place.
+4. Put every other finding that holds on the pull request's follow-up issue,
+   under the heading `Deferred after round three`. Use the issue that AGORA
+   filed, or open one with the label `agora-defer`.
+5. Answer the finding's thread with the link and the reason that it is not
+   serious. Then resolve the thread.
+6. Merge on the usual terms once no serious finding is left. After five rounds,
+   take a serious finding that is still open to the operator as a blocker.
+7. Do not ask the operator which findings can wait. This section is his answer.
+
+On GRIP#10620, "older records no longer verify" was serious. "The terminal viewer
+finds no key in a brand-new worktree" was not.
+
+Everything else works as before. A red check, a REQUEST_CHANGES from a sitting
+seat, the wait for Codex and the bootstrap exception still hold a merge. A
+DEFER_CHANGES verdict still moves AGORA's own points to the follow-up issue and
+ends the loop, in any round. A finding that tests false needs an answer and no
+issue.
+
+**Origin.** GRIP#10620 took eight rounds, and all 13 findings held. The session
+asked V>> twice which of them could wait, because no rule said. He chose this
+over "serious only, from round one" and "no cap". On GRIP#9116 he had chosen much
+the same for one pull request (2026-11-10).
+
+**What it costs.** The rounds end sooner, so nobody looks again before the merge.
+GRIP#10620 would likely have merged at round six, and its eighth round found a
+serious fault: one signed decision could vouch for a different one. A fault in
+the new feature itself, which nobody uses yet, is not serious by this test. So it
+can reach main too.
+
+**Falsification (H1113, due 2027-03-12).** Wrong if more than one deferred finding
+turns out to have been serious, over the pull requests that reach round four by
+then. An outside judge grades each one, never the session that deferred it. Also
+wrong if more than half of the follow-up issues are still open after 60 days.
+Then count more findings as serious, or allow more rounds. This command lists
+them with their dates:
+
+```bash
+gh search issues --owner CodeTonight-SA '"Deferred after round three"' --json url,state,createdAt,closedAt
+```
+
 ## Merge gate: RSI-loop admin-bypass vs default (V>>-ratified 2026-05-17)
 
 Definite PASS (CI green + council PASS) is the convergence criterion. What

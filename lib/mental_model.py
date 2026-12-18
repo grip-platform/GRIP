@@ -59,7 +59,7 @@ _REPO = Path(__file__).resolve().parent.parent
 if str(_REPO) not in sys.path:  # run as a script, lib/ is sys.path[0] and the repo root is not
     sys.path.insert(0, str(_REPO))
 
-from lib.claude_dir import get_claude_dir  # noqa: E402
+from lib.claude_dir import get_claude_dir, install_dir  # noqa: E402
 
 VERSION = 1
 STATUSES = ("OK", "EMPTY", "STALE", "UNREADABLE", "FORBIDDEN", "NOT_RUN")
@@ -306,8 +306,13 @@ def _newest(ages: Sequence[int | None]) -> int | None:
 
 
 def read_chains(ctx: Context) -> Source:
-    """Every causal-chain ledger family under state/precog/, by file name only."""
-    files = sorted((ctx.root / "state" / "precog").glob("*.jsonl"))
+    """Every causal-chain ledger family under state/precog/, by file name only.
+
+    A linked worktree's own ``state/precog`` is empty (gitignored); the chains
+    a worktree session actually writes land in its install's, per
+    ``lib.claude_dir.install_dir``.
+    """
+    files = sorted((install_dir(ctx.root) / "state" / "precog").glob("*.jsonl"))
     if not files:
         return _gap("decisions", "chains", "EMPTY", "no ledger under state/precog/", age_kind="mtime")
     families: dict[str, list[int | None]] = {}

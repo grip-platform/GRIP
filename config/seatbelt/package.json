@@ -1,0 +1,9 @@
+{
+  "name": "grip-seatbelt-home",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The reviewed getseatbelt install for bin/grip-seatbelt. Install it with: grip-seatbelt install",
+  "dependencies": {
+    "getseatbelt": "0.0.1"
+  }
+}

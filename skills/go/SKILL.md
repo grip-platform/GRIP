@@ -8,7 +8,6 @@ description: >
   any of those, use /ultrado instead. Yolo mode with a 1-hour TTL keeps halting
   gates relaxed; quality gates still fire.
 status: Active
-effort: low
 priority: high
 version: 1.0.0
 created: 2026-04-19

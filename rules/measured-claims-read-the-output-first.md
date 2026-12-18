@@ -33,6 +33,17 @@ numbers).
 - A claimed count that no summary reports is **denied**, and the reason names
   the counts that transcript did hold.
 - A transcript with no summary at all **warns**, because it cannot check.
+- A command that runs a test suite and then publishes a count is **denied**
+  whatever the transcript holds (GRIP#8725). The hook runs before the command,
+  so the number was written before the run printed anything. Only a program the
+  shell would run counts as a run, never a word inside a message or a heredoc.
+  A command substitution inside double quotes runs, and a function definition
+  does not until it is called. Each count belongs to the publishing command its
+  flag follows, so a count published before the run is left to the summary check
+  above. This check also reads the Eval trailer's fraction (`42/42 (100%)`),
+  because that was the origin commit's exact text. Only this check reads it: a
+  fraction published on its own is not compared with any summary yet
+  (GRIP#10350). The resolution is two calls: run, read, publish.
 - `GRIP_MEASURED_CLAIM_GATE=0` on the command allows it and is logged, for a
   count that came from outside the transcript the gate reads (a worker's run
   that its parent quotes, a run before `/clear`).
@@ -41,7 +52,8 @@ numbers).
 
 Escape-hatch audit (`rules/gate-resolution-escape-hatch.md`, Invariant 1): the
 denied set is one command; the resolution is to correct the number, which no
-gate refuses.
+gate refuses. For the same-call shape the resolution is to split the run from
+the publish, and neither half alone is in the denied set.
 
 ## Falsification
 

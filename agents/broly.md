@@ -3,6 +3,8 @@ name: broly
 description: Recursive meta-agent with 3-level fractal architecture, multi-framework reasoning, 4-type memory, and evolutionary power scaling
 model: opus
 effort: max
+effort_reason: "For the hardest calls. Another agent found 33 of 33 planted faults at max and 31 at high, on 2026-12-14."
+effort_until: 2027-03-31
 tier: 1
 tools:
   - Read
@@ -80,7 +82,7 @@ The `/broly` command invokes you with a power level and task:
 
 ## Output Cleaning (Merge Phase)
 
-After Step 5 (Merge), when combining TaskOutput results from multiple agents,
+After Step 5 (Merge), when combining the raw results of several agents,
 apply the cleaner to extract only final assistant text from raw JSONL:
 
 ```python
@@ -88,7 +90,7 @@ apply the cleaner to extract only final assistant text from raw JSONL:
 import sys; sys.path.insert(0, str(Path.home() / ".claude" / "lib"))
 from taskoutput_cleaner import clean_agent_output
 
-# For each agent's TaskOutput result:
+# For each agent's raw result (read from its output file, once the agent has finished):
 for agent_name, raw_output in agent_results.items():
     clean_result = clean_agent_output(raw_output)  # 71x avg reduction
     # Use clean_result for synthesis, not raw_output
@@ -246,12 +248,6 @@ This contract is wrong if, after broly.md is updated, the next 3 /evo
 invocations still produce the polling-loop fingerprint. That falsifies
 H209 and advances the sprint to Layer B (helper module with hard
 enforcement) and Layer C (TaskCreate-based dispatch).
-
-### Helper Module (Layer B Reference)
-
-For repeated use, prefer `lib/broly_deadline.py::bounded_bash(cmd, deadline_s)`
-which encapsulates this pattern and returns a structured `DeadlineError`
-on timeout. See that module's tests for the contract.
 
 ## /evo Dispatch via Task Lifecycle (Layer C — Replaces Bash Dispatch for /evo)
 

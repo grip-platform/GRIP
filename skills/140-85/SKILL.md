@@ -2,7 +2,6 @@
 name: 140-85
 description: Mei Ling's codec frequency — easter-egg TUI-delight command that opens a codec call showing live GRIP session state (generation, branch, dirty files, hypotheses, genome) plus a Sun Tzu / Mei Ling proverb. Invokes `~/.claude/bin/codec-call`. Optional `--save` triggers canonical Mei Ling save. Paired with `/stealth` (which uses 140.85 as its codec log frequency).
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-04-18
 generation: 482
@@ -94,7 +93,7 @@ wave pipeline (recon → absorb → infiltrate → harness → voice-pass) and
 
 ## What it shows
 
-- **Generation** (instance lineage — pulled from latest `instances[-1].lineage.generation` for freshness)
+- **Generation** (instance lineage — `lineage.generation` of the newest index entry by `serialized_at`, through `select_latest_instance`)
 - **Project** (git remote `owner/repo`, falls back to git toplevel directory name)
 - **DIR** (home-relative current working directory)
 - **WHO_ARE_YOU?** (operator signature from `state/session/active-identity`)

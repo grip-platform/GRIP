@@ -27,6 +27,7 @@ MAX_ENTRYPOINT_BYTES = 25_000
 
 from lib.hal.home import HAL_HOME as _HAL_HOME
 from lib.frontmatter_scalar import unquote as _unquote
+from lib.path_encoding import project_slug_candidates
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
@@ -249,12 +250,26 @@ def _parse_simple_frontmatter(text: str) -> dict[str, str]:
 
 
 def _default_memory_dir() -> str:
-    """Resolve the default memory directory for the current project."""
-    cwd = os.getcwd()
-    project_key = cwd.replace("/", "-").replace(".", "-")
-    project_mem = os.path.join(_HAL_HOME, "projects", project_key, "memory")
-    if os.path.isdir(project_mem):
-        return project_mem
+    """Resolve the default memory directory for the current project.
+
+    The project's folder under HAL's home is named by the shared encoder
+    (lib/path_encoding.py). The name was built here by hand, from '/' and '.'
+    only (GRIP#6821). On Windows that left a full path, and os.path.join
+    starts again at a full path, so the result was a folder outside HAL's
+    home: a stray memory folder beside the working folder or, for a path with
+    no dot, the working folder's own memory folder.
+
+    The names come from path_encoding.project_slug_candidates: the current
+    name first, then the pre-2.0 name where that resolver still offers one.
+    That is the order of path_encoding.project_dir, and its rule is kept
+    there. The engine asks for the memory folder itself, not for the project's
+    folder, so memory that a system kept under the older name stays found.
+    """
+    projects = os.path.join(_HAL_HOME, "projects")
+    for slug in project_slug_candidates(os.getcwd()):
+        project_mem = os.path.join(projects, slug, "memory")
+        if os.path.isdir(project_mem):
+            return project_mem
     return os.path.join(_HAL_HOME, "memory")
 
 
@@ -268,6 +283,10 @@ def _read_file(path: str) -> str:
 
 
 def _write_file(path: str, content: str) -> None:
-    """Write content to file."""
-    with open(path, "w", encoding="utf-8") as f:
+    """Write content to file as UTF-8, with each line end as the caller gave it.
+
+    The newline argument stops Python from rewriting line ends. Without it,
+    Windows wrote each LF as CRLF, and a CRLF that was already there as CR CR LF.
+    """
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)

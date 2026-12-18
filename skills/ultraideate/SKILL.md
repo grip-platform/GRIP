@@ -123,7 +123,55 @@ for the measure.
 Already have a list of ideas (from a prior session, a different brainstorm, or
 hand-written)? `rank "<topic>" --ideas-file ideas.json` ranks them directly --
 a JSON array of strings, or `{"ideas": [{"text": ..., "proposed_by": [...]}]}`
-for ideas with known provenance. DIVERGE never runs in this mode.
+for ideas with known provenance. DIVERGE never runs in this mode. It also
+reads back GRIP's own two output shapes unchanged -- a saved pool file, and
+`rank --json`'s own printout (a dict with `"ranked"` instead of `"ideas"`,
+each entry's text under `"idea"` instead of `"text"`) -- so saving what the
+screen showed and feeding it straight back in is itself a valid rescue
+(see "Rescuing a cut-off round" below). Ideas from a GRIP file keep the ids
+they had, and the operator's own seeds (`seed-N`) are still always shown. One
+entry missing every text key it could have is skipped, never a reason to lose
+every other idea in the file. An ideas file that was cut off gives every whole
+idea before the cut and says so on stderr. A seeds file that was cut off, or a
+file with no list of ideas in it, stops the run before any speaker is asked.
+
+### Rescuing a cut-off round
+
+**Every round's ideas are saved to disk before CONVERGE ever starts, and kept
+up to date as DIVERGE hears back from each speaker** -- a crash, Ctrl-C,
+SIGKILL, a closed terminal or a timeout anywhere in the round leaves a usable
+file, never just whatever made it to the screen (V>>, 2026-12-04/05: "I do
+NOT want work to go lost"). The file is
+`state/ultraideate/pools/<run_id>.json` (mode 0600, the folder 0700, never
+deleted). The run id and that path are printed on stderr before the first
+speaker is asked, and again at the end in the `pool` line of both the plain
+and the `--json` output (`pool: <path>`, or `pool: NOT SAVED (<reason>)` on
+the rare case that both the configured folder and the one other place,
+`~/grip-idea-lists-fallback/`, could not be written -- then look at the
+terminal scrollback itself, where every idea was printed as a last resort).
+
+To pick up a round that was cut off, or to rank the same ideas again under a
+different topic framing:
+
+```bash
+~/.grip/venv/bin/python -m lib.ultraideate rank "<topic>" \
+  --ideas-file state/ultraideate/pools/<run_id>.json --top 10 --json
+```
+
+This is the SAME `--ideas-file` path as any other ideas file -- DIVERGE is
+skipped, CONVERGE and COMBINE run fresh. A pool still marked `"ranked":
+false` (CONVERGE never got to run) or `"ranked": true` (it did, last time)
+makes no difference to this command; either way every idea in it is re-sent
+to Jev. The pool's `"raw_replies"` field holds every speaker's answer
+verbatim, from before any idea was split out of it, in case the parsed
+`"ideas"` list is shorter than expected (a short, punchy bullet below 12
+characters, or one that happens to reuse only the topic's own words, is
+dropped from the parsed ideas on purpose, never from `raw_replies` -- read
+that field by hand to recover one).
+
+A ranked pool never holds fewer ideas than DIVERGE first produced: if
+scoring or combining somehow drops one, it is added back marked
+`"unranked": true` rather than silently missing.
 
 ### `--seeds-file`: the operator's own ideas, scored with DIVERGE's
 
@@ -222,6 +270,7 @@ unscored criteria) rather than silently working around the refusal.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.4.0 | 2026-12-05 | Every speaker's raw reply is saved to the pool as it arrives, during DIVERGE itself, not only once CONVERGE starts; one speaker's crash no longer costs the others' answers; a save that fails tries one other place on the machine, then prints every idea; the ranked pool can never hold fewer ideas than the first snapshot; `--ideas-file` reads back a saved pool file and `rank --json`'s own printout |
 | 1.3.0 | 2026-11-24 | `picks <run_id> <ids> --topic ... [--seal]` records a pick against the shortlist row's full ranked order, so a caller that shelled out to `rank` no longer rebuilds it by hand, and seals it on request; a run shorter than k is judged at its own length |
 | 1.2.0 | 2026-11-24 | `rank --seeds-file`: the operator's seeds are scored with DIVERGE's ideas in one run and always shown; every JSON entry carries `id` and `seed`. Built for `/brainstorm`, after run b58e370627d1 needed a scratchpad script for the same job |
 | 1.1.0 | 2026-10-28 | Every `rank` run records its shortlist in `logs/ultraideate-shortlists.jsonl` with a `run_id`, a digest of the topic and the ranked ids; the rank output carries the id, `record_picks` takes `run_id=`, and the always-on tick (`lib/grip_tick.py`) reports a shortlist with no picks row after a day (GRIP#8793, GRIP#8799) |

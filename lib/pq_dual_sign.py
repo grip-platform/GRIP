@@ -89,14 +89,39 @@ def public_key_raw_from_pem(pem: bytes) -> bytes:
 def _key_dir(tenant_id, base: Optional[Path] = None) -> Path:
     """Resolve the tenant key directory.
 
-    ``base`` is read at CALL time from ``key_provisioning._TENANT_KEY_BASE`` when
-    not supplied, so tests that monkeypatch the base path take effect (and so the
-    single source of truth for the key root is not duplicated here).
+    ``base`` comes at CALL time from ``key_provisioning.key_base()`` when not
+    supplied: tests that monkeypatch ``_TENANT_KEY_BASE`` still take effect, a
+    linked worktree reads its install's keys, and the key root has one source of
+    truth instead of a copy here.
     """
     if base is not None:
         return Path(base) / str(tenant_id)
     from lib.aide import key_provisioning
-    return key_provisioning._TENANT_KEY_BASE / str(tenant_id)
+    return key_provisioning.key_base() / str(tenant_id)
+
+
+def _key_dirs(tenant_id, base: Optional[Path] = None) -> list[Path]:
+    """Every tenant key directory ``dual_verify`` may check, in priority order.
+
+    The first candidate is always ``_key_dir`` -- the same resolution
+    ``dual_sign`` uses, so a check against the install's own keys is
+    unaffected. An explicit ``base`` stops there, exactly as ``_key_dir`` does.
+
+    With none, and only while the worktree redirect is actually active here, a
+    second candidate joins it: a linked worktree's own (older) key folder,
+    named by ``audit_chain._tenant_key_bases()`` -- which already carries this
+    exact redirect rule for the single-sig Ed25519 chain (Codex on GRIP#10620).
+    Both schemes key the identical per-tenant folder under
+    ``state/audit/keys/<tenant_id>/`` (an Ed25519 pair and an ML-DSA-65 pair
+    side by side), so reusing that list keeps the rule in one place instead of
+    re-deriving CLAUDE_DIR/install_dir here too.
+    """
+    primary = _key_dir(tenant_id, base)
+    if base is not None:
+        return [primary]
+    from lib.audit_chain import _tenant_key_bases
+    extra = [b / str(tenant_id) for b in _tenant_key_bases()[1:]]
+    return [primary] + [d for d in extra if d != primary]
 
 
 def _load_private_keys(tenant_id, base: Optional[Path] = None):
@@ -112,9 +137,9 @@ def _load_private_keys(tenant_id, base: Optional[Path] = None):
     return ed, mldsa
 
 
-def _load_public_keys(tenant_id, base: Optional[Path] = None):
-    """Load ``(ed_pub, ed_fp, mldsa_pub, mldsa_fp)`` or ``None`` if EITHER missing."""
-    d = _key_dir(tenant_id, base)
+def _load_public_keys_at(d: Path):
+    """Load ``(ed_pub, ed_fp, mldsa_pub, mldsa_fp)`` from directory ``d``, or
+    ``None`` if EITHER verifying-key file is missing there."""
     ed_path = d / "verifying.pub"
     mldsa_path = d / "verifying-mldsa65.pub"
     if not (ed_path.exists() and mldsa_path.exists()):
@@ -127,6 +152,12 @@ def _load_public_keys(tenant_id, base: Optional[Path] = None):
     ed_raw = public_key_raw_from_pem(ed_path.read_bytes())
     mldsa_raw = public_key_raw_from_pem(mldsa_path.read_bytes())
     return ed_pub, _fingerprint(ed_raw), mldsa_pub, _fingerprint(mldsa_raw)
+
+
+def _load_public_keys(tenant_id, base: Optional[Path] = None):
+    """Load ``(ed_pub, ed_fp, mldsa_pub, mldsa_fp)`` for the ``_key_dir``
+    resolution, or ``None`` if EITHER is missing there."""
+    return _load_public_keys_at(_key_dir(tenant_id, base))
 
 
 def dual_sign(message: bytes, tenant_id, *, base: Optional[Path] = None) -> dict:
@@ -192,18 +223,32 @@ def _dual_verify_with_keys(message, audit, ed_pub, ed_fp, mldsa_pub, mldsa_fp) -
 def dual_verify(message: bytes, audit: dict, tenant_id, *, base: Optional[Path] = None) -> Verdict:
     """Fail-closed dual verification against the tenant's PINNED public keys.
 
-    DEGRADED if the record is not a dual-scheme record or the verifying material
-    is unavailable (never a silent VERIFIED). Otherwise BOTH signatures must
-    verify against the pinned keys with matching fingerprints → VERIFIED, else
-    BROKEN.
+    Tries every directory ``_key_dirs`` names and accepts the first whose BOTH
+    signatures verify -- a linked worktree that dual-signed with its OWN
+    (older) keys, before it followed the install, must still verify once it
+    does (Codex on GRIP#10620; mirrors ``audit_chain._verify_entry_ed25519``).
+    New signatures are unaffected -- ``dual_sign`` always resolves through
+    ``_key_dir`` alone, never this widened search.
+
+    DEGRADED if the record is not a dual-scheme record, or no candidate
+    directory has key material at all (never a silent VERIFIED). Otherwise,
+    once at least one directory's keys were loadable: VERIFIED on the first
+    directory where BOTH signatures verify against matching fingerprints,
+    else BROKEN.
     """
     if not isinstance(audit, dict) or audit.get("scheme") != SCHEME:
         return Verdict.DEGRADED
-    pubs = _load_public_keys(tenant_id, base)
-    if pubs is None:
-        return Verdict.DEGRADED
-    ed_pub, ed_fp, mldsa_pub, mldsa_fp = pubs
-    return _dual_verify_with_keys(message, audit, ed_pub, ed_fp, mldsa_pub, mldsa_fp)
+    loaded_any = False
+    for key_dir in _key_dirs(tenant_id, base):
+        pubs = _load_public_keys_at(key_dir)
+        if pubs is None:
+            continue
+        loaded_any = True
+        ed_pub, ed_fp, mldsa_pub, mldsa_fp = pubs
+        verdict = _dual_verify_with_keys(message, audit, ed_pub, ed_fp, mldsa_pub, mldsa_fp)
+        if verdict == Verdict.VERIFIED:
+            return Verdict.VERIFIED
+    return Verdict.BROKEN if loaded_any else Verdict.DEGRADED
 
 
 def ed25519_limb_verify_external(message: bytes, audit: dict, ed_pub_raw: bytes) -> Verdict:

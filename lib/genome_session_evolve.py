@@ -37,7 +37,7 @@ def _local_author_email(repo: Path) -> str:
     try:
         result = subprocess.run(
             ["git", "var", "GIT_AUTHOR_IDENT"],
-            capture_output=True, text=True, timeout=10, cwd=str(repo),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, cwd=str(repo),
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return ""
@@ -67,7 +67,7 @@ def _session_commit_count(hours: int = 4, repo: Path = None) -> int:
         result = subprocess.run(
             ["git", "log", f"--since={hours} hours ago", "--no-merges",
              "--fixed-strings", f"--author=<{email}>", "--format=%H"],
-            capture_output=True, text=True, timeout=10, cwd=str(repo),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, cwd=str(repo),
         )
         if result.returncode == 0 and result.stdout.strip():
             return len(result.stdout.strip().splitlines())

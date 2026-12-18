@@ -2,7 +2,6 @@
 name: image-optim
 description: Lossless image optimization using ImageOptim on macOS. Use when user mentions ImageOptim, asks to optimize images, or invokes /image-optim.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - /image-optim

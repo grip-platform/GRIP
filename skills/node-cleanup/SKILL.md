@@ -2,7 +2,6 @@
 name: node-cleanup
 description: Safely identify and terminate lingering Node.js processes consuming excessive memory. Use when system is slow, ports are blocked, or user invokes /node-clean.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - /node-clean

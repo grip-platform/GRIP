@@ -50,6 +50,7 @@ except Exception:  # facade unavailable — degrade, never block the runner
 
 import yaml
 
+from _compat import grip_python
 from aide.company import CompanyProfile
 from aide.trust import TrustFramework
 from aide.decision_logger import DecisionLogger
@@ -844,10 +845,11 @@ class WorkflowRunner:
         """Run all three RSI mining operations and aggregate results."""
         import subprocess
         results = {}
+        python = grip_python(_CLAUDE_DIR)
         for mine_type in ["mine-ralph", "mine-issues", "mine-memory"]:
             try:
                 r = subprocess.run(
-                    ["python3", rsi_script, mine_type],
+                    [python, rsi_script, mine_type],
                     capture_output=True, text=True, timeout=30,
                 )
                 results[mine_type] = r.stdout.strip() if r.returncode == 0 else r.stderr.strip()
@@ -857,16 +859,17 @@ class WorkflowRunner:
 
     def _rsi_build_cmd(self, action: str, rsi_script: str, params: Dict, inputs: Dict) -> list:
         """Build CLI command for an RSI action. Returns empty list for unknown actions."""
+        python = grip_python(_CLAUDE_DIR)
         simple_actions = {"list-queue", "summary", "clear-stop"}
         if action in simple_actions:
-            return ["python3", rsi_script, action]
+            return [python, rsi_script, action]
         if action == "stop":
-            return ["python3", rsi_script, "stop", params.get("reason", "workflow_requested")]
+            return [python, rsi_script, "stop", params.get("reason", "workflow_requested")]
         if action == "record-score":
-            return ["python3", rsi_script, "record-score",
+            return [python, rsi_script, "record-score",
                     str(params.get("score", inputs.get("score", "0")))]
         if action == "feed-ralph":
-            cmd = ["python3", rsi_script, "feed-ralph",
+            cmd = [python, rsi_script, "feed-ralph",
                    str(params.get("pr_number", inputs.get("pr_number", "0"))),
                    str(params.get("score", inputs.get("score", "0")))]
             comments = params.get("comments", inputs.get("comments", []))

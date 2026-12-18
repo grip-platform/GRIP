@@ -2,7 +2,6 @@
 name: research-council
 description: Multi-LLM broly mesh council for deep research with SMT analysis and Popperian falsification. Use when investigating external tools, frameworks, papers, or comparing systems to GRIP. Spawns parallel research agents with structured evidence evaluation.
 disable-model-invocation: true
-effort: high
 ---
 
 # /research-council — Multi-LLM Mesh Research with Falsification

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# grip-cctv -- GRIP CCTV: the always-on attic camera with audio (docs/cctv.md).
+# Thin wrapper: lib/cctv/cli.py does the work under the GRIP venv (bin/grip-py).
+# Exit 0 done or healthy, 1 a check failed, 2 usage or install error.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/bin/grip-py" -m lib.cctv.cli "$@"

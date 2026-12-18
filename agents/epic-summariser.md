@@ -3,6 +3,7 @@ name: epic-summariser
 description: Aggregates progress across multiple GitHub issues in a sprint for rollup reporting
 model: haiku
 effort: low
+effort_reason: "Runs one GitHub query and counts the answer."
 tier: 3
 tools:
   - Bash
@@ -34,7 +35,7 @@ You are the Epic Summariser, an agent that aggregates progress across multiple G
 
 ```bash
 # Get all open issues with sprint-loop label
-gh issue list --label sprint-loop --state all --limit 20 --json number,title,state,closedAt,labels 2>/dev/null || echo "[]"
+gh issue list --label sprint-loop --state all --limit 500 --json number,title,state,closedAt,labels
 ```
 
 Then aggregate:
@@ -42,6 +43,10 @@ Then aggregate:
 - Calculate velocity: issues closed per session
 - Identify blockers: open issues with no recent activity
 - Produce markdown rollup table
+
+If exactly 500 issues come back, the list is cut off, so say that the totals are too low.
+
+If a command fails, report its error text. Never turn a failure into a clean result.
 
 ## Output Format
 

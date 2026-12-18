@@ -5,17 +5,19 @@ grip-forget — the inverse of /remember: free a memory record's index slot.
 The measured premise (plans/add-c6-10-to-the-woolly-token.md, 2026-09-07): 470
 memory records on disk, 118 with a pointer in the loaded MEMORY.md, 352 (75%)
 with none — and the index itself 17% over its load limit. GRIP's problem is
-not surplus memory; it is that eviction from the rival index happens by
-POSITION in a truncated file, and the operator's own record
+not surplus memory; it is that the index has fewer slots than there are records.
+A full index goes by the kind and the age of a record when it gives a pointer up
+(lib/memory_index_archive.py), and the operator's own record
 (memory/reference_memory_index_eviction_has_no_valid_key.md) warns that no
-valid eviction key exists. /forget supplies the missing key: explicit operator
-intent, one slug at a time, with a reason.
+valid eviction key exists, so that choice can be wrong. /forget supplies the
+missing key: explicit operator intent, one slug at a time, with a reason.
 
   --release <slug>   Remove the record's pointer line(s) from MEMORY.md, append
                      the exact removed line(s) to a `.forgotten` manifest beside
-                     the index, and report what changed FROM A MEASUREMENT —
-                     bin/grip-memory-lint's corpus_stats() before and after —
-                     never from this module's own return value
+                     the index, and report what changed FROM A MEASUREMENT with
+                     bin/grip-memory-lint's own code: the records the index points
+                     at, counted in the text this release read and wrote under the
+                     index's lock, and corpus_stats()' orphans before and after
                      (rules/verify-canonical-not-claimed.md).
 
 The record stays on disk, byte-identical. Only its reachability changes, and
@@ -42,9 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +60,7 @@ from claude_dir import get_claude_dir  # noqa: E402
 # ImportError there while the checkout beside this file has it. Same for the
 # lint loader below (``bm._lint_module``). Both names are stable in-tree helpers.
 from remember import _resolve_memory_dir as resolve_memory_dir  # noqa: E402
+from file_lock import LockTimeoutError, locked_read_modify_write  # noqa: E402
 
 MANIFEST_NAME = ".forgotten"
 
@@ -70,7 +71,8 @@ class ForgetRefused(ValueError):
 
 @dataclass(frozen=True)
 class ReleaseReport:
-    """What one release changed — every count taken from corpus_stats()."""
+    """What one release changed. The pointer counts come from the text it read and
+    wrote under the index's lock, the orphan counts from corpus_stats()."""
 
     slug: str
     record: str
@@ -100,19 +102,24 @@ def _pinned_span(lines: list[str]) -> range:
     return range(start, end + 1)
 
 
+def _pointer_stem(line: str, lint) -> str | None:
+    """The record a MEMORY.md line points at, by the lint's own POINTER_RE, so the two
+    readers cannot disagree about what a pointer is."""
+    match = lint.POINTER_RE.match(line)
+    return Path(match.group(1)).stem if match and match.group(1).endswith(".md") else None
+
+
+def _pointed(lines: list[str], lint) -> set[str]:
+    """Every record ``lines`` point at: what corpus_stats() counts as pointer_lines."""
+    return {stem for line in lines if (stem := _pointer_stem(line, lint)) is not None}
+
+
 def _pointer_indices(lines: list[str], slug: str, lint) -> list[int]:
-    """Indices of MEMORY.md pointer lines whose target stem is ``slug``, using
-    the lint's own POINTER_RE so the two readers cannot disagree about what a
-    pointer is. Lines inside the pinned block are never candidates."""
+    """Indices of the pointer lines whose target stem is ``slug``. Lines inside the
+    pinned block are never candidates."""
     pinned = _pinned_span(lines)
-    hits: list[int] = []
-    for index, line in enumerate(lines):
-        if index in pinned:
-            continue
-        match = lint.POINTER_RE.match(line)
-        if match and match.group(1).endswith(".md") and Path(match.group(1)).stem == slug:
-            hits.append(index)
-    return hits
+    return [index for index, line in enumerate(lines)
+            if index not in pinned and _pointer_stem(line, lint) == slug]
 
 
 def _refuse_if_pinned(lines: list[str], slug: str) -> None:
@@ -122,13 +129,6 @@ def _refuse_if_pinned(lines: list[str], slug: str) -> None:
             "unforgettable class. Unpinning is a deliberate edit of the block, "
             "never a /forget."
         )
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
 
 
 def _stats(root: Path, mem_dir: Path, lint) -> dict:
@@ -150,53 +150,89 @@ def _check_preconditions(mem_dir: Path, slug: str, reason: str) -> tuple[Path, P
     return record, index
 
 
-def release(mem_dir: Path, slug: str, reason: str, *, root: Path | None = None) -> ReleaseReport:
-    """Free ``slug``'s slot in ``mem_dir/MEMORY.md``; keep the record on disk.
+@dataclass(frozen=True)
+class _Plan:
+    """One release, worked out on the text of the index and written nowhere yet."""
 
-    Order of refusals (each before any write): empty reason, missing record,
-    missing index, pinned record, no pointer line. Then: measure, remove the
-    pointer line(s) atomically, append the manifest line, measure again, and
-    check the post-condition against the measurement — a release that did not
-    shrink the pointer set by exactly one raises rather than reporting success.
+    kept: list[str]
+    removed: list[str]
+    pointed_before: int
+    pointed_after: int
+
+
+def _plan_release(existing: str, slug: str, index: Path, lint) -> _Plan:
+    """Take the pointer line(s) to ``slug`` out of the index's text, or refuse.
+
+    Both counts come from this one text. A count read from disk before the lock was
+    held missed a pointer another session added in between, and a release that had
+    worked was then reported as a failure.
     """
-    root = Path(root) if root else get_claude_dir()
-    mem_dir = Path(mem_dir)
-    record, index = _check_preconditions(mem_dir, slug, reason)
-    lint = bm._lint_module(root)  # see the import note above
-    lines = index.read_text(encoding="utf-8").splitlines()
+    lines = existing.removesuffix("\n").split("\n")  # splitlines would also split at U+2028
     _refuse_if_pinned(lines, slug)
-    hits = _pointer_indices(lines, slug, lint)
+    hits = set(_pointer_indices(lines, slug, lint))
     if not hits:
         raise ForgetRefused(
             f"no pointer to {slug} in {index} — nothing to release "
             "(to make the record reachable again, /remember it)"
         )
-    before = _stats(root, mem_dir, lint)
-    removed = [lines[i] for i in hits]
-    kept = [line for i, line in enumerate(lines) if i not in set(hits)]
-    _atomic_write(index, "\n".join(kept) + "\n")
+    kept = [line for at, line in enumerate(lines) if at not in hits]
+    before, after = _pointed(lines, lint), _pointed(kept, lint)
+    if after != before - {slug}:
+        raise ForgetRefused(
+            f"{index} would still point at {slug}, so this would free no slot; nothing was changed"
+        )
+    return _Plan(kept, [lines[at] for at in sorted(hits)], len(before), len(after))
+
+
+def _release_pointer(index: Path, slug: str, lint) -> _Plan:
+    """Write the index without the pointer line(s) to ``slug``, as one locked step."""
+    plan = None
+
+    def modify(existing: str) -> str:
+        nonlocal plan
+        plan = _plan_release(existing, slug, index, lint)
+        return "\n".join(plan.kept) + "\n"
+
+    locked_read_modify_write(index, modify)
+    return plan
+
+
+def release(mem_dir: Path, slug: str, reason: str, *, root: Path | None = None) -> ReleaseReport:
+    """Free ``slug``'s slot in ``mem_dir/MEMORY.md``; keep the record on disk.
+
+    Every refusal comes before any write: an empty reason, a missing record, a
+    missing index, an index that cannot be read or stays locked, a pinned record,
+    no pointer line, and a release that would not take exactly one record off the
+    index. Then the pointer line(s) go, the manifest line is added, and the orphans
+    are measured again. Those are read from disk, so a record that another session
+    adds or links in between shows in them.
+    """
+    root = Path(root) if root else get_claude_dir()
+    mem_dir = Path(mem_dir)
+    record, index = _check_preconditions(mem_dir, slug, reason)
+    lint = bm._lint_module(root)  # see the import note above
+    try:
+        orphans_before = _stats(root, mem_dir, lint)["orphans"]
+        plan = _release_pointer(index, slug, lint)
+    except (OSError, LockTimeoutError) as exc:
+        raise ForgetRefused(f"nothing was released: {exc}") from exc
     manifest = mem_dir / MANIFEST_NAME
     entry = {
         "slug": slug,
         "reason": reason.strip(),
         "released_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "removed_lines": removed,
+        "removed_lines": plan.removed,
         "by": "lib/forget.py --release",
     }
     with manifest.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    after = _stats(root, mem_dir, lint)
-    if not record.is_file() or after["pointer_lines"] != before["pointer_lines"] - 1:
-        raise RuntimeError(
-            f"forget: post-condition failed for {slug}: pointer_lines "
-            f"{before['pointer_lines']} -> {after['pointer_lines']}, record present="
-            f"{record.is_file()} — the index was written; inspect {index} and {manifest}"
-        )
+    if not record.is_file():
+        raise RuntimeError(f"forget: {record} is gone; its pointer is released, and {manifest} holds the line")
     return ReleaseReport(
         slug=slug, record=str(record), index=str(index), manifest=str(manifest),
-        removed_lines=removed,
-        pointer_lines_before=before["pointer_lines"], pointer_lines_after=after["pointer_lines"],
-        orphans_before=before["orphans"], orphans_after=after["orphans"],
+        removed_lines=plan.removed,
+        pointer_lines_before=plan.pointed_before, pointer_lines_after=plan.pointed_after,
+        orphans_before=orphans_before, orphans_after=_stats(root, mem_dir, lint)["orphans"],
     )
 
 

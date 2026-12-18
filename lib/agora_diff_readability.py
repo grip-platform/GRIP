@@ -70,6 +70,14 @@ _DIFF_GIT_RE = re.compile(r"^diff --git a/(\S+) b/(\S+)\s*$")
 REASON_BINARY_MARKER = "binary-marker"
 REASON_BINARY_PATCH = "binary-patch"
 REASON_GITCRYPT_MAGIC = "git-crypt-ciphertext"
+# GRIP#10214: a file whose OWN .gitattributes sets export-ignore. Unlike the
+# three reasons above, the diff hunk for this one IS ordinary, readable text
+# -- the exclusion happens at `git archive` time, in the exported tree AGORA's
+# full-file context, symbol check and quote gate read from, not in the diff
+# the speakers see. Detected elsewhere (lib/agora_pr_tree.py::export_ignored_paths,
+# which has the git clone and commit this module never touches) and folded in
+# via mark_export_ignored.
+REASON_EXPORT_IGNORED = "export-ignore"
 
 _REASON_PHRASE = {
     REASON_BINARY_MARKER: (
@@ -83,6 +91,12 @@ _REASON_PHRASE = {
     REASON_GITCRYPT_MAGIC: (
         "the hunk carries git-crypt ciphertext (the \\0GITCRYPT\\0 magic) — "
         "the council read encrypted bytes, not code"
+    ),
+    REASON_EXPORT_IGNORED: (
+        "this file's own .gitattributes marks it export-ignore — git archive "
+        "leaves it out of the tree the full-file context, symbol check and "
+        "quote gate read, so a concern quoting one of its lines can never be "
+        "verified"
     ),
 }
 
@@ -123,6 +137,37 @@ class DiffReadability:
     @property
     def paths(self) -> list[str]:
         return [u.path for u in self.unreadable]
+
+
+def mark_export_ignored(report: DiffReadability, paths: list[str]) -> DiffReadability:
+    """Fold export-ignored files (decided elsewhere, from git) into ``report``.
+
+    Pure: ``paths`` is computed by the caller (``lib/agora_pr_tree.py``'s
+    ``export_ignored_paths``, which has the clone and the commit this module
+    never touches) and only folded in here, the same way ``scan_diff_readability``
+    already folds in git-crypt ciphertext and binary markers. A path already
+    flagged for a stronger reason (e.g. the file is ALSO binary/encrypted)
+    keeps its original, more specific reason.
+
+    ``total_files`` is raised to at least the new unreadable count so
+    ``all_unreadable`` stays sound even if a caller's path list ever disagrees
+    slightly with this module's own diff-header scan — an export-ignored file
+    is always counted as one of the PR's changed files in practice, since
+    export-ignore has no effect on what ``git diff`` itself renders.
+    """
+    if not paths:
+        return report
+    flagged = {u.path: u.reason for u in report.unreadable}
+    for p in paths:
+        flagged.setdefault(p, REASON_EXPORT_IGNORED)
+    unreadable = sorted(
+        (UnreadableFile(path=p, reason=r) for p, r in flagged.items()),
+        key=lambda u: u.path,
+    )
+    return DiffReadability(
+        total_files=max(report.total_files, len(unreadable)),
+        unreadable=unreadable,
+    )
 
 
 def _hunk_body(line: str) -> str | None:
@@ -191,6 +236,28 @@ def _matched_path(pattern: re.Pattern, line: str) -> str | None:
     return before if after == "/dev/null" else after
 
 
+def changed_file_paths(diff: str) -> list[str]:
+    """Every file ``diff --git`` names in ``diff``, ONE canonical POST-CHANGE
+    path each, in first-seen order.
+
+    Reuses the same header this module's own scan reads (``_matched_path``
+    over ``_DIFF_GIT_RE``), so a rename yields only its NEW name, never the
+    old one, and no basename alias is ever added -- unlike
+    ``lib.agora_pr_review._extract_diff_files``, which deliberately adds a
+    basename beside each full path for a different purpose (Speaker
+    text-grounding against either spelling). A caller checking a real git
+    attribute against the tree (export-ignore) needs exactly the paths the
+    tree can actually have, nothing else (GRIP#10214, Codex review on
+    GRIP#10240, PRRT_kwDOQxAegc6-RI8n).
+    """
+    paths: list[str] = []
+    for line in (diff or "").splitlines():
+        matched = _matched_path(_DIFF_GIT_RE, line)
+        if matched and matched not in paths:
+            paths.append(matched)
+    return paths
+
+
 def _record(seen: list[str], path: str) -> None:
     """Append a changed-file path once, preserving first-seen order."""
     if path and path != "/dev/null" and path not in seen:
@@ -249,6 +316,95 @@ def scan_diff_readability(diff: str) -> DiffReadability:
     return DiffReadability(total_files=len(seen_files), unreadable=unreadable)
 
 
+# Reasons where the diff hunk itself WAS readable -- the speakers saw the
+# change; only the FULL FILE is absent from the exported tree the full-file
+# context, symbol check and quote gate read from. Export-ignore is the only
+# member today. Rendering must never say "binary or encrypted" or "a human
+# who can decrypt" for a reason in this set (Codex review on GRIP#10240,
+# PRRT_kwDOQxAegc6-RI8J): those claims are false for it and give the reader
+# an unusable remedy -- there is nothing to decrypt.
+_CONTENT_READABLE_REASONS = frozenset({REASON_EXPORT_IGNORED})
+
+_CONTENT_HIDDEN_BODY = (
+    "> Git showed the council a binary or encrypted blob instead of source "
+    "lines for the following, so nothing below is a review of what actually "
+    "changed in them. **This verdict is therefore NOT an exogenous "
+    "ratification of those files** (`rules/exogenous-anchor-law.md`). Per "
+    "CLAUDE.md's AGORA-green rule, absence-of-signal is not a PASS — a "
+    "council that reviewed ciphertext is nearer to \"AGORA never ran\" than "
+    "to a green. A human who can decrypt these paths must read the change "
+    "before treating this PR as reviewed.\n"
+    ">\n"
+    "> *Why this is a notice and not a red check: git-crypt encryption is "
+    "permanent and by design, so an author cannot make the diff readable. "
+    "Blocking here would make every PR touching an encrypted path "
+    "permanently unmergeable — a gate that cannot be resolved "
+    "(`rules/gate-resolution-escape-hatch.md` Invariant 1).*"
+)
+
+_EXPORT_IGNORED_BODY = (
+    "> The diff hunk for the following WAS visible to the speakers — this is "
+    "not an encryption or binary problem. Each one's own .gitattributes "
+    "marks it export-ignore, so `git archive` leaves the FULL FILE out of "
+    "the tree this review's full-file context, symbol check and quote gate "
+    "read from. A concern quoting one of its lines can therefore never be "
+    "verified, so it can never genuinely block. **This verdict is therefore "
+    "NOT an exogenous ratification of those files** "
+    "(`rules/exogenous-anchor-law.md`) — a human should read the full file "
+    "directly from the repository before treating this PR as fully "
+    "reviewed.\n"
+    ">\n"
+    "> *Why this is a notice and not a red check: an author cannot "
+    "un-export-ignore a file mid-review without a separate commit, so "
+    "blocking here would make every PR touching such a file unmergeable "
+    "until that happens — the same unresolvable-gate problem Invariant 1 "
+    "forbids (`rules/gate-resolution-escape-hatch.md`).*"
+)
+
+
+def _unreadable_scope(n: int, total: int) -> str:
+    """'the only changed file' / 'every one of N changed files' / 'N of M
+    changed files' -- scoped to ONE group's count against the report's
+    total, so a render block's claim always describes the files it is
+    actually about, never the whole report when another group also has
+    entries. The noun agrees with the total, which here is at least 2: "1 of
+    2 changed files", never "1 of 2 changed file" (GRIP#10241 item d)."""
+    if n < total:
+        return f"{n} of {total} changed files"
+    if total == 1:
+        return "the only changed file"
+    return f"every one of the {total} changed files"
+
+
+def _partly_unreadable_sentence(n: int, total: int) -> str:
+    """The judge-prompt sentence for ``n`` unreadable files of ``total`` when
+    the speakers still saw something: another file, or a readable diff hunk.
+
+    GRIP#10241 item (d): the verb agrees with the count, so one export-ignored
+    file in a one-file PR reads "The only changed file was unreadable", never
+    "1 of 1 changed files were unreadable", and "the rest" is claimed only
+    when a rest exists.
+    """
+    scope = _unreadable_scope(n, total)
+    verb = "was" if n == 1 or n == total else "were"
+    reviewed = (
+        "the rest, plus any diff hunk that was itself readable"
+        if n < total else "only the diff hunks that were themselves readable"
+    )
+    return (
+        f"{scope[:1].upper()}{scope[1:]} {verb} unreadable (full file or diff "
+        f"hunk, per the reason given). The speakers reviewed {reviewed}."
+    )
+
+
+def _split_by_readability(report: DiffReadability) -> tuple[list[UnreadableFile], list[UnreadableFile]]:
+    """``(content_hidden, export_ignored)`` -- the two reason classes every
+    render function below treats differently."""
+    content_hidden = [u for u in report.unreadable if u.reason not in _CONTENT_READABLE_REASONS]
+    export_ignored = [u for u in report.unreadable if u.reason in _CONTENT_READABLE_REASONS]
+    return content_hidden, export_ignored
+
+
 def format_unreadable_note(report: DiffReadability) -> str:
     """The UNREADABLE DIFF block injected into the judge prompt.
 
@@ -260,56 +416,55 @@ def format_unreadable_note(report: DiffReadability) -> str:
     rows = "\n".join(
         f"- UNREADABLE — `{u.path}`: {u.phrase}." for u in report.unreadable
     )
+    _content_hidden, export_ignored = _split_by_readability(report)
     scope = (
         "EVERY changed file in this PR was unreadable. The speakers reviewed "
         "NOTHING of the actual change."
-        if report.all_unreadable
-        else (
-            f"{len(report.unreadable)} of {report.total_files} changed files "
-            "were unreadable. The speakers reviewed only the remainder."
-        )
+        if report.all_unreadable and not export_ignored
+        else _partly_unreadable_sentence(len(report.unreadable), report.total_files)
     )
     return f"{scope}\n{rows}"
+
+
+def _render_unreadable_group(files: list[UnreadableFile], total_files: int, body: str) -> str:
+    """One ``:lock:`` notice block for a GROUP of unreadable files sharing
+    the same explanation, or empty string if ``files`` is empty."""
+    if not files:
+        return ""
+    rows = "\n".join(f"> - `{u.path}` — {u.phrase}" for u in files)
+    scope = _unreadable_scope(len(files), total_files)
+    return f"> ### :lock: The council could NOT read {scope}\n>\n{body}\n>\n{rows}\n>\n\n"
 
 
 def format_unreadable_render_block(report: DiffReadability) -> str:
     """The notice shown in the posted AGORA PR comment.
 
+    Reason-aware (Codex review on GRIP#10240, PRRT_kwDOQxAegc6-RI8J): a
+    content-hidden file (binary/ciphertext) and a merely export-ignored one
+    fail for different reasons and need different remedies, so each renders
+    its OWN block, scoped to its OWN count -- never one block whose fixed
+    prose is wrong for one of the two classes.
+
     Empty string when every file was readable, so callers concatenate freely.
     """
     if not report.any_unreadable:
         return ""
-    rows = "\n".join(f"> - `{u.path}` — {u.phrase}" for u in report.unreadable)
-    n = len(report.unreadable)
-    noun = "file" if n == 1 else "files"
-    if not report.all_unreadable:
-        scope = f"**{n} of {report.total_files} changed files**"
-    elif report.total_files == 1:
-        scope = "**the only changed file**"
-    else:
-        scope = f"**every one of the {report.total_files} changed files**"
+    content_hidden, export_ignored = _split_by_readability(report)
     return (
-        f"> ### :lock: The council could NOT read {scope}\n"
-        ">\n"
-        f"> This review did not see the contents of the following {noun}. Git "
-        "showed the council a binary or encrypted blob instead of source "
-        "lines, so nothing below is a review of what actually changed in "
-        "them:\n"
-        ">\n"
-        f"{rows}\n"
-        ">\n"
-        "> **This verdict is therefore NOT an exogenous ratification of those "
-        "files** (`rules/exogenous-anchor-law.md`). Per CLAUDE.md's AGORA-green "
-        "rule, absence-of-signal is not a PASS — a council that reviewed "
-        "ciphertext is nearer to \"AGORA never ran\" than to a green. A human "
-        "who can decrypt these paths must read the change before treating this "
-        "PR as reviewed.\n"
-        ">\n"
-        "> *Why this is a notice and not a red check: git-crypt encryption is "
-        "permanent and by design, so an author cannot make the diff readable. "
-        "Blocking here would make every PR touching an encrypted path "
-        "permanently unmergeable — a gate that cannot be resolved "
-        "(`rules/gate-resolution-escape-hatch.md` Invariant 1).*\n\n"
+        _render_unreadable_group(content_hidden, report.total_files, _CONTENT_HIDDEN_BODY)
+        + _render_unreadable_group(export_ignored, report.total_files, _EXPORT_IGNORED_BODY)
+    )
+
+
+def _caveat_line(files: list[UnreadableFile], total_files: int, remedy: str) -> str:
+    """One verdict-blockquote caveat line for a GROUP, or empty if none."""
+    if not files:
+        return ""
+    scope = _unreadable_scope(len(files), total_files)
+    paths = ", ".join(f"`{u.path}`" for u in files)
+    return (
+        f"> :lock: **NOT a clean ratification — the council could not read "
+        f"{scope}** ({paths}). {remedy}\n"
     )
 
 
@@ -319,18 +474,16 @@ def unreadable_verdict_caveat(report: DiffReadability) -> str:
     The verdict block is the thing a reader (or an AGORA-green=merge agent)
     scans first, so the caveat has to live THERE — a notice further down the
     comment does not stop a verdict from reading as a clean ratification.
+    Reason-aware (Codex review on GRIP#10240, PRRT_kwDOQxAegc6-RI8J): never
+    tells the reader to decrypt a file that was merely export-ignored.
     Empty string when everything was readable.
     """
     if not report.any_unreadable:
         return ""
-    n = len(report.unreadable)
-    scope = (
-        "every changed file"
-        if report.all_unreadable
-        else f"{n} of {report.total_files} changed files"
-    )
+    content_hidden, export_ignored = _split_by_readability(report)
     return (
-        f"> :lock: **NOT a clean ratification — the council could not read "
-        f"{scope}** ({', '.join(f'`{p}`' for p in report.paths)}). "
-        "Requires a human who can decrypt them; see the notice below.\n"
+        _caveat_line(content_hidden, report.total_files,
+                     "Requires a human who can decrypt them; see the notice below.")
+        + _caveat_line(export_ignored, report.total_files,
+                       "The diff hunk was readable; the full file was not. See the notice below.")
     )

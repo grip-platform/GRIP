@@ -317,6 +317,20 @@ def agent_tier(text: str) -> str:
     return TIER_LABELS.get(value.lower(), "unclassified")
 
 
+def inventory_paths(key: str, claude_dir: Path | str | None = None) -> list[Path]:
+    """The files ``count_inventory`` counts for the category ``key``, sorted.
+
+    The same glob, exclusions and filters, so a caller that lists them can never
+    disagree with the count. Inside a checkout that leaves out a file git does
+    not track yet: scripts/generate-reference-docs.py globbed on its own, so a
+    new command not yet staged became a row the count left out, and its
+    row-count check stopped the run (found by Codex on GRIP#10347).
+    """
+    root = Path(claude_dir) if claude_dir is not None else get_claude_dir()
+    subpath, pattern, exclude = _CATEGORY[key]
+    return sorted(_inventory_paths(root, root.resolve(), subpath, pattern, exclude, _tracked_paths(root)))
+
+
 def count_agents_by_tier(claude_dir: Path | str | None = None) -> dict[str, int]:
     """Count the agents ``count_inventory`` counts, by the tier each declares.
 
@@ -324,10 +338,8 @@ def count_agents_by_tier(claude_dir: Path | str | None = None) -> dict[str, int]
     filters), so the values always add up to ``count_inventory()["agents"]``.
     Every label in TIER_ORDER is a key, zeros included, so the shape is fixed.
     """
-    root = Path(claude_dir) if claude_dir is not None else get_claude_dir()
-    subpath, pattern, exclude = _CATEGORY["agents"]
     tiers = dict.fromkeys(TIER_ORDER, 0)
-    for path in _inventory_paths(root, root.resolve(), subpath, pattern, exclude, _tracked_paths(root)):
+    for path in inventory_paths("agents", claude_dir):
         tiers[agent_tier(path.read_text(encoding="utf-8", errors="replace"))] += 1
     return tiers
 

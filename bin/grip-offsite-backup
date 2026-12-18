@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# grip-offsite-backup -- encrypted off-machine backup: push, status, restore, install, uninstall.
+# Everything else is in lib/offsite_backup.py; run with --help for the commands.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec "$here/bin/grip-py" "$here/lib/offsite_backup.py" "$@"

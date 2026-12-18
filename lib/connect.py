@@ -27,6 +27,7 @@ Usage (bin/grip-connect):
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -38,7 +39,9 @@ import sys
 import textwrap
 import threading
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Callable
 
@@ -48,8 +51,8 @@ if str(_ROOT) not in sys.path:
 
 from lib import connect_check as chk  # noqa: E402
 from lib.connect_roles import (  # noqa: E402
-    ROLES, Budget, BudgetRefused, DictateRefused, Roles, Seat, assign, dictate, explain, known_vendor,
-    load_roles)
+    ROLES, Budget, BudgetRefused, DictateRefused, Roles, Seat, Stopped, assign, dictate, explain,
+    known_vendor, load_roles)
 from lib._compat import windows_pid_alive  # noqa: E402
 
 CONDUCTOR = "grip-connect"
@@ -65,6 +68,9 @@ OPEN_READS = ("the coder's sandbox confines writes and the network but not reads
               "and send them to its vendor. Pass --accept-open-reads to run anyway; GRIP#9154 tracks "
               "read confinement.")
 DEFAULT_ROOTS = ("lib/", "tests/", "bin/", "skills/", "docs/", "scripts/")
+#: The context a team plan's minds read: smaller than v1's pack, because every mind reads
+#: it, and round 2 sends every mind the others' answers as well.
+TEAM_PACK_LIMIT = 40_000
 _PLAN_LISTS = ("steps", "files_allowed", "test_paths", "cases", "risks")
 
 
@@ -101,6 +107,7 @@ class Request:
     plan_only: bool = False
     accept_open_reads: bool = False
     hide: tuple = ()
+    team: bool = False
 
 
 @dataclass
@@ -119,6 +126,9 @@ class Deps:
     mesh_db: str | None = None
     poll: float = 5.0
     fetch: bool = True
+    team_plan: Callable | None = None  # (task, pack, **rules) -> plan; None: lib/connect_plan.plan_team
+    team_code: Callable | None = None  # (plan, module, worktree, **rules) -> files; None: connect_coders.code_module
+    transports: dict | Callable | None = None  # the trio transports a team run's meter wraps; None: live
 
 
 @dataclass
@@ -173,11 +183,16 @@ class Run:
     notes: list = field(default_factory=list)
     unavailable: set = field(default_factory=set)
     served: dict = field(default_factory=dict)
+    team: dict = field(default_factory=dict)  # the team plan's planning seat, judge and meeting
     tested_tree: str = ""
     vetoed: str = ""
+    stopped: str = ""  # the first stop or veto reason seen, kept for the rest of the run (GRIP#10685)
 
 
 # --- brakes: the stop marker, the room's veto, the lock ----------------------------------------
+
+
+_BRAKES = threading.Lock()  # the conductor and a team run's meter both read the brakes (GRIP#10685)
 
 
 def stop_reason(state_dir, run_id: str = "") -> str:
@@ -200,7 +215,14 @@ def _vetoed(r: Run) -> str:
 
 
 def _stop_why(r: Run) -> str:
-    return stop_reason(r.deps.state_dir, r.id) or _vetoed(r)
+    """Why the run must stop, or "". The conductor asks between steps and while a step runs,
+    and a team run's meter asks before every call, on the meeting's and the coders' threads
+    (GRIP#10685). One lock covers the read, and the first reason seen is kept: a read that
+    finds nothing never overwrites one that found a veto, and removing the marker never lets
+    an abandoned meeting or coder send another call."""
+    with _BRAKES:
+        r.stopped = r.stopped or stop_reason(r.deps.state_dir, r.id) or _vetoed(r)
+        return r.stopped
 
 
 def _checkpoint(r: Run) -> None:
@@ -403,7 +425,8 @@ def _open(req: Request, deps: Deps, run_id: str, lock: RepoLock, note: str) -> R
     wt = chk.make_worktree(req.repo, base_commit, Path(deps.worktrees_dir) / f"connect-{run_id}",
                            hide=req.hide)
     r = Run(id=run_id, req=req, deps=deps, dir=run_dir, room=f"connect-{run_id}", roster=roster,
-            budget=Budget(deps.roles.cap_micro), lock=lock, wt=wt, base_commit=base_commit,
+            budget=Budget(deps.roles.team_cap_micro if req.team else deps.roles.cap_micro), lock=lock,
+            wt=wt, base_commit=base_commit,
             home=home, task_sha=sha256_text(req.task), forbidden=chk.forbidden_matcher(req.repo),
             notes=[note] if note else [])
     _post(r, "join", f"/connect run {run_id} admitted: {_roster_line(roster)}")
@@ -449,23 +472,31 @@ def _into(box: dict, fn, *args) -> None:
         box["error"] = exc
 
 
-def _braked_call(r: Run, seat: Seat, sent: str, timeout: int) -> tuple:
-    """Call a text seat on a daemon thread and poll the brakes while it runs.
+def _braked(r: Run, what: str, fn, *args):
+    """Run ``fn`` on a daemon thread and poll the brakes while it runs.
 
-    A stop or a veto abandons the call: its answer can no longer change
-    anything, and a daemon thread never holds the process open at exit.
+    A stop or a veto abandons the work: its answer can no longer change
+    anything, and a daemon thread never holds the process open at exit. Work that meets
+    the stop itself, as a team run's meter does, ends the run as STOPPED too.
     """
     box: dict = {}
-    worker = threading.Thread(target=_into, args=(box, r.deps.call, seat, sent, timeout), daemon=True)
+    worker = threading.Thread(target=_into, args=(box, fn, *args), daemon=True)
     worker.start()
     while worker.is_alive():
         worker.join(r.deps.poll)
         why = _stop_why(r) if worker.is_alive() else ""
         if why:
-            raise Halt("STOPPED", f"{why}; the {seat.role} call was abandoned")
+            raise Halt("STOPPED", f"{why}; {what} was abandoned")
+    if isinstance(box.get("error"), Stopped):  # the work met the stop first (GRIP#10685)
+        raise Halt("STOPPED", f"{box['error']}; {what} stopped before its next call") from box["error"]
     if "error" in box:
         raise box["error"]
     return box["value"]
+
+
+def _braked_call(r: Run, seat: Seat, sent: str, timeout: int) -> tuple:
+    """Call a text seat under the brakes (:func:`_braked`)."""
+    return _braked(r, f"the {seat.role} call", r.deps.call, seat, sent, timeout)
 
 
 def _attempt(r: Run, seat: Seat, prompt: str, timeout: int, accept) -> tuple:
@@ -667,6 +698,86 @@ def _plan(r: Run) -> dict:
     return plan
 
 
+# --- team plan: /connect v2 plans by module through /meeting-minds ------------------------------
+
+
+def _team_paths(plan) -> tuple:
+    """(paths, problems): every path a team plan names, or why they cannot be read. The
+    meeting checks its plan first, but the conductor never trusts the seam to have done so.
+    A string where a list of paths belongs is refused, never read one letter at a time
+    (GRIP#10690)."""
+    try:
+        lists = [module["files"] for module in plan["modules"]]
+        tests = [test["path"] for test in plan["contract_tests"]]
+    except (AttributeError, KeyError, TypeError) as exc:
+        return [], [f"the plan is malformed ({type(exc).__name__}: {exc})"[:300]]
+    if not all(isinstance(files, list) for files in lists) or not all(
+            isinstance(path, str) for path in chain(*lists, tests)):
+        return [], ["the plan is malformed: every module's files and every contract test's path "
+                    "must be paths"]
+    owners = Counter(chain.from_iterable(set(files) for files in lists))
+    shared = sorted(path for path, count in owners.items() if count > 1)
+    if shared:
+        return [], [f"{path} belongs to more than one module: a file has one owner" for path in shared]
+    return sorted(set(owners) | set(tests)), []
+
+
+def _team_scope(r: Run, plan) -> tuple:
+    """(paths, problems) under this run's rules, as validate_plan applies them to a v1
+    plan: the roots, protected paths, git-crypt paths and --hide (GRIP#10684 review)."""
+    named, problems = _team_paths(plan)
+    if problems:
+        return [], problems
+    clean = [_clean_path(path) for path in named]
+    encrypted = set(chk.git_crypt_paths(r.wt, clean))
+    hidden = set(chk.hidden_by(clean, r.req.hide))
+    _kept, problems = _scope(named, r.req.roots, r.forbidden, encrypted, hidden)
+    return sorted(set(clean) - {""}), problems
+
+
+def _team_plan(r: Run) -> dict:
+    """Plan the change as modules through /meeting-minds (lib/connect_plan.py) and seal it.
+
+    V>> 2026-12-13: /connect v2 splits a task by module under one contract. The minds see
+    the task and a smaller context pack, both through the shield, and the meeting runs
+    under the brakes. The plan must pass connect_plan's checks with this run's roots and
+    protected paths, and then this run's git-crypt and --hide rules. Every metered call
+    of the meeting, advisor, minds and judge, reserves its worst case against the
+    team-run cap before it is sent (lib/connect_meter.py, V>> 2026-12-14), and the
+    artefact lists what it reserved. A stop or a veto ends the meeting at its next call
+    (GRIP#10685).
+    """
+    from lib import connect_meter, connect_plan  # here, never at module scope: connect_plan imports this module
+
+    _checkpoint(r)
+    meter = connect_meter.Meter(r.budget, stop_reason=functools.partial(_stop_why, r))
+    planner = functools.partial(r.deps.team_plan or connect_plan.plan_team,
+                                roots=r.req.roots, forbidden=r.forbidden,
+                                transports=meter.transports(r.deps.transports), consult=meter.consult(),
+                                judge_fn=meter.judge())
+    # Shield, then trim: a name cut at the limit would reach the shield as a fragment it
+    # cannot match (GRIP#10684 review).
+    task, pack = r.deps.shield(r.req.task), r.deps.shield(_context_pack(r))[:TEAM_PACK_LIMIT]
+    try:
+        out = _braked(r, "the team-plan meeting", planner, task, pack)
+    except connect_plan.PlanRefused as exc:
+        _record(r, "team-plan", {"refused": str(exc)[:4000], "rejected": exc.rejected,
+                                   "reserved": meter.ledger(), "reserved_micro": meter.total()})
+        raise Halt("REFUSED", f"the team plan was refused: {exc}") from exc
+    out = out if isinstance(out, dict) else {}
+    paths, problems = _team_scope(r, out.get("plan"))
+    kept = ("plan", "seat", "judge", "meeting_sha256", "rejected", "tests_of_plan", "planner_vendor",
+            "judge_vendor")
+    _record(r, "team-plan", {**{key: out.get(key) for key in kept}, "paths": paths,
+                               "problems": problems, "reserved": meter.ledger(),
+                               "reserved_micro": meter.total()})
+    if problems:
+        raise Halt("REFUSED", "the team plan was refused: " + "; ".join(problems))
+    r.team = {key: out.get(key) for key in ("seat", "judge", "meeting_sha256", "planner_vendor",
+                                            "judge_vendor")}
+    return out["plan"]
+
+
 # --- run: the coder ---------------------------------------------------------------------------
 
 CODER_CONTRACT = """You are the coder seat of /connect, working in this directory only.
@@ -696,10 +807,13 @@ def coder_argv(wt, model: str, last_path) -> list:
 
     Every ``-c`` sits after ``exec``: Codex drops root-level overrides once the
     subcommand carries its own (rules/gpt-on-the-subscription-never-credits.md).
-    The prompt arrives on stdin, never in argv.
+    The prompt arrives on stdin, never in argv. The last-message path is resolved
+    first: codex-cli 0.175.0 refuses one that runs through a symlinked folder
+    ("Not a directory (os error 20)"), and the run folder sits under the
+    ``~/.claude`` link to ``~/.grip``.
     """
     return ["codex", "exec", "--cd", str(wt), "--skip-git-repo-check", "--sandbox", "workspace-write",
-            "--output-last-message", str(last_path), "-m", model,
+            "--output-last-message", str(Path(last_path).resolve()), "-m", model,
             "-c", "model_provider=openai", "-c", "forced_login_method=chatgpt",
             "-c", "sandbox_workspace_write.network_access=false",
             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
@@ -935,14 +1049,15 @@ def _commit_message(r: Run, plan: dict) -> str:
         f"Connect-Last-Leaf: {r.leaves[-1]['id']}", ""])
 
 
-def _commit(r: Run, plan: dict) -> dict:
+def _commit(r: Run, plan: dict, message: str | None = None) -> dict:
     """Commit the tested tree on a local branch. Hooks are off (chk.git) and --no-verify
     is set as well: the conductor runs git outside the sandbox, so no hook may run."""
     _checkpoint(r)
     branch = f"connect/{r.id}"
     try:
         chk.git(r.wt, "switch", "-q", "-c", branch)
-        chk.git(r.wt, "commit", "-q", "--no-verify", "-F", "-", stdin=_commit_message(r, plan), timeout=300)
+        chk.git(r.wt, "commit", "-q", "--no-verify", "-F", "-", stdin=message or _commit_message(r, plan),
+                timeout=300)
     except chk.CheckError as exc:
         return {"outcome": "FAIL", "why": f"the commit was refused: {exc}"}
     tree = chk.git(r.wt, "rev-parse", "HEAD^{tree}").strip()
@@ -960,6 +1075,7 @@ def _run_seal(r: Run) -> str:
 def _close(r: Run, result: dict) -> dict:
     keep = result["outcome"] not in ("PASS", "PLANNED", "REFUSED")
     art = {**result, "run_seal": _run_seal(r), "reserved_micro_usd": r.budget.reserved_micro,
+           "cap_micro_usd": r.budget.cap_micro,
            "served": dict(r.served), "worktree_kept": keep}
     _record(r, "close", art)
     _post(r, "verdict", f"{result['outcome']}: {result.get('why') or result.get('branch', '')}"
@@ -972,12 +1088,20 @@ def _close(r: Run, result: dict) -> dict:
     return {**state, "dir": str(r.dir)}
 
 
+def _run_attempts(r: Run, plan: dict) -> dict:
+    if not r.req.team:
+        return _attempts(r, plan)
+    from lib import connect_team  # here, never at module scope: connect_team imports this module
+
+    return connect_team.attempts(r, plan)
+
+
 def _drive(r: Run) -> dict:
     try:
-        plan = _plan(r)
-        result = {"outcome": "PLANNED"} if r.req.plan_only else _attempts(r, plan)
+        plan = _team_plan(r) if r.req.team else _plan(r)
+        result = {"outcome": "PLANNED"} if r.req.plan_only else _run_attempts(r, plan)
         if result["outcome"] == "PASS":
-            result.update(_commit(r, plan))
+            result.update(_commit(r, plan, result.pop("message", None)))
     except Halt as halt:
         result = {"outcome": halt.outcome, "why": str(halt)}
     except chk.CheckError as exc:
@@ -1360,14 +1484,21 @@ def _default_roots(repo: Path) -> tuple:
     raise ConnectRefused(f"{repo} is not GRIP, so --roots is required: pick from {picks}")
 
 
+TEAM_SEATS = ("--planner and --coder do not apply to a team run: the meeting plans and the team "
+              "codes; --reviewer still does")
+
+
 def _request(args) -> Request:
+    if getattr(args, "team", False) and (getattr(args, "planner", None) or getattr(args, "coder", None)):
+        raise ConnectRefused(TEAM_SEATS)
     repo = Path(args.repo).resolve()
     roots = (_default_roots(repo) if args.roots is None else
              tuple(r.strip() if r.strip().endswith("/") else r.strip() + "/"
                    for r in args.roots.split(",") if r.strip()))
     return Request(task=" ".join(args.task), repo=repo, base=args.base,
                    files=tuple(args.file), roots=roots, plan_only=args.cmd == "plan",
-                   accept_open_reads=args.accept_open_reads, hide=tuple(args.hide))
+                   accept_open_reads=args.accept_open_reads, hide=tuple(args.hide),
+                   team=bool(getattr(args, "team", False)))
 
 
 def _choices(args) -> dict:
@@ -1381,8 +1512,14 @@ def _print_result(res: dict) -> None:
         if res.get(key):
             print(f"  {label}: {res[key]}")
     print(f"  served: {json.dumps(res.get('served', {}))}")
-    print(f"  reserved: {res.get('reserved_micro_usd', 0) / 1e6:.4f} USD of metered calls (worst case)")
+    print(f"  reserved: {res.get('reserved_micro_usd', 0) / 1e6:.4f} USD of metered calls (worst case), "
+          f"cap {res.get('cap_micro_usd', 0) / 1e6:.2f} USD")
     print(f"  room: bin/mesh room --room {res['room']} tail 50")
+    team = [leaf for leaf in res.get("leaves", []) if leaf["step"] == "team-plan"]
+    for entry in res.get("coded", []):
+        print(f"  coded: {entry['module']} by {entry['model']} ({entry['vendor']})")
+    if team:
+        print(f"  team plan: {res['dir']}/{team[-1]['file']}")
     print(f"  verify: bin/grip-connect verify {res['run']}")
     if res.get("worktree_kept"):
         print(f"  worktree kept for inspection: {res['worktree']}")
@@ -1467,6 +1604,11 @@ def _parser() -> argparse.ArgumentParser:
                             "matches no tracked file refuses the run. Not confinement: git ls-files "
                             "still names the files and git show still reads them")
         _seat_flags(s)
+        s.add_argument("--team", action="store_true",
+                       help="plan the change as modules through /meeting-minds (four minds from four "
+                            "companies, a judge from a fifth; Gemini 4 Carbon and Kimi K3.1 Pro are "
+                            "metered); with run, code each module with its own text-only coder, "
+                            "then check, review and commit as run does")
     roster = sub.add_parser("roster")
     roster.add_argument("--limit", type=int, default=8)
     _seat_flags(roster)

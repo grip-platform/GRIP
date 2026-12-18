@@ -2,7 +2,6 @@
 name: pair-mode
 description: "Pair with GRIP: the operator drives and GRIP navigates by default, thinking aloud and checkpointing through the /hitl family, the roles swap on a word, and /mesh carries the pair across machines or sessions."
 status: Active
-effort: medium
 version: 4.0.0
 triggers:
   - "/pair"

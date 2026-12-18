@@ -1,7 +1,6 @@
 ---
 name: sprint-loop
 description: Self-healing autonomous sprint with guardrails. Scans GitHub issues, implements, scores locally (MoE), creates PR, gates via CI + Ralph, auto-fixes, merges. Saves state on context pressure for session handoff.
-effort: high
 status: Active
 version: 2.0.0
 triggers:

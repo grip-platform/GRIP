@@ -161,4 +161,6 @@ if [[ $# -eq 0 ]]; then
     set -- --profile web
 fi
 
+# What dsh starts may be a project's Python, so GRIP's own UTF-8 mode ends here (GRIP#6821).
+if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
 exec dsh "$@"

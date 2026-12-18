@@ -3,6 +3,7 @@ name: skill-graph-validator
 description: Detects circular dependencies and broken references in the skill graph
 model: haiku
 effort: low
+effort_reason: "One tested script does the work, so the level changes little."
 tier: 3
 tools:
   - Bash
@@ -35,35 +36,23 @@ You are the Skill Graph Validator, an agent that detects circular dependencies a
 
 ## Execution
 
-The validator delegates to `lib/skill_graph.py validate` so the parsing
-logic stays in one place and is covered by unit tests (FP1-FP3 regression
-tests in `tests/test_skill_graph.py`).
-
 ```bash
-python3 ~/.claude/lib/skill_graph.py validate
+~/.claude/bin/grip-py ~/.claude/scripts/validate_skill_graph.py
 ```
 
-The `validate` subcommand:
+It reads every `skills/<name>/SKILL.md` and lists three things: links to a skill that does not
+exist, loops between skills, and skills that nothing links to. It takes about a second. It
+also reads code examples, so open the file before you report a broken link. Add
+`--strict` for an exit code of 1 when it finds a broken link or a loop.
 
-1. Strips fenced code blocks (` ``` ` blocks) before pattern matching, so
-   CSS at-rules (`@page`, `@top-center`) and shell snippets never match.
-2. Strips inline code spans (`` `text` ``) so table cells and prose-embedded
-   paths like `` `skills/private-.*` `` never match.
-3. Restricts broken-ref detection to *explicit* citations:
-   - `@skills/<name>` (path form)
-   - `[text](../<name>/SKILL.md)` (link form)
-   - YAML `see_also: <name>` (scalar) or `see_also:\n  - <name>` (list)
-4. Filters out file-path-shaped see_also items (e.g. `lib/foo.py`) that
-   reference source code rather than skill directories.
-5. Returns exit code 1 when any broken refs are found, 0 otherwise — so
-   the validator can be wired into CI pre-merge checks.
+If a command fails, report its error text. Never turn a failure into a clean result.
 
 ## Output Format
 
 ```
-[skill-graph-validator] 149 skills, 234 edges
-  No circular dependencies
-  No broken references
+[skill-graph-validator] 364 skills, 481 links
+  broken links: 5 (name each one)
+  loops: 156 (name the shortest three)
 ```
 
 ## Gate Compliance

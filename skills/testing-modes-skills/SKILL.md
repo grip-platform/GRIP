@@ -2,7 +2,6 @@
 name: testing-modes-skills
 description: Validates mode YAML syntax, skill dependencies, and token budgets. Use when testing GRIP modes/skills or after infrastructure changes.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /test-modes

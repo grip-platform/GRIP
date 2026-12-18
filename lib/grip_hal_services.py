@@ -48,10 +48,12 @@ class Service:
 
 def run(argv: list[str], *, env: Optional[dict] = None, input_text: Optional[str] = None,
         cwd: Optional[Path] = None, check: bool = True) -> subprocess.CompletedProcess:
-    """Run one command and turn a failed command into a readable error."""
+    """Run one command and turn a failed command into a readable error.
+
+    A byte that does not decode is replaced: schtasks answers in the console's code page."""
     try:
         done = subprocess.run(argv, env=env, input=input_text, cwd=cwd, text=True,
-                              capture_output=True, check=False)
+                              errors="replace", capture_output=True, check=False)
     except OSError as exc:
         raise CommandError(f"could not run {argv[0]}: {exc}") from exc
     if check and done.returncode:

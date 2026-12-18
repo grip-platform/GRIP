@@ -2,7 +2,6 @@
 name: slack-feature-updates
 description: Generate and post Block Kit feature updates to the CodeTonight Slack workspace. Auto-discovers PRs/commits/issues for a given period and formats them as rich, categorised updates.
 status: Deprecated
-effort: medium
 version: 1.0.0
 created: 2026-03-11
 triggers:

@@ -2,7 +2,6 @@
 name: grip-notify
 description: Cross-device push notifications from GRIP to the operator's devices. Composable multi-backend facade (macOS local + iMessage self-send + Slack bot DM) with git-crypted per-operator config. Pairs with /notify.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-04-11
 generation: 509

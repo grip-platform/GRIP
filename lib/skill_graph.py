@@ -639,70 +639,43 @@ def compute_stats(graph: SkillGraph) -> dict:
 
 
 def detect_cycles(graph: SkillGraph) -> list[list[str]]:
-    """Detect circular dependency chains via DFS from every node.
+    """Find circular references with one walk over the graph.
 
-    Returns a list of cycle paths. Each path is a list ending with the
-    repeated node (e.g. ['a', 'b', 'c', 'a']). Cycles are deduplicated by
-    the frozenset of their member nodes — any rotation of a given cycle
-    appears once in the result.
-
-    Args:
-        graph: The skill graph (built via build_graph).
+    Returns a cycle for each link that closes a loop. Each one is a path that ends with its
+    first node again (['a', 'b', 'c', 'a']), and the same set of nodes appears once. The old
+    search followed every possible path, and their number explodes: on 2026-12-14 it had not
+    finished after 12 minutes on 364 skills. So this does not list every loop that the links
+    allow, but it finds one wherever there is one.
     """
-    adj: dict[str, list[str]] = {
-        name: list(set(node.references)) for name, node in graph.nodes.items()
-    }
+    links = {name: sorted(set(node.references)) for name, node in graph.nodes.items()}
     cycles: list[list[str]] = []
     seen_keys: set[frozenset[str]] = set()
-
+    finished: set[str] = set()
     for start in sorted(graph.nodes):
-        _walk_for_cycles(start, adj, cycles, seen_keys)
-
+        if start not in finished:
+            _walk(start, links, finished, cycles, seen_keys)
     return cycles
 
 
-def _walk_for_cycles(
+def _walk(
     start: str,
-    adj: dict[str, list[str]],
+    links: dict[str, list[str]],
+    finished: set[str],
     cycles: list[list[str]],
     seen_keys: set[frozenset[str]],
 ) -> None:
-    """Iterative DFS from one start node, recording any back-edge cycles."""
-    stack: list[tuple[str, tuple[str, ...], frozenset[str]]] = [
-        (start, (start,), frozenset({start}))
-    ]
-    while stack:
-        current, path, in_path = stack.pop()
-        _process_neighbours(current, path, in_path, adj, stack, cycles, seen_keys)
-
-
-def _process_neighbours(
-    current: str,
-    path: tuple[str, ...],
-    in_path: frozenset[str],
-    adj: dict[str, list[str]],
-    stack: list[tuple[str, tuple[str, ...], frozenset[str]]],
-    cycles: list[list[str]],
-    seen_keys: set[frozenset[str]],
-) -> None:
-    """Push DFS frames for unvisited neighbours; record cycles for back-edges."""
-    for neighbour in adj.get(current, []):
-        _handle_neighbour(neighbour, path, in_path, stack, cycles, seen_keys)
-
-
-def _handle_neighbour(
-    neighbour: str,
-    path: tuple[str, ...],
-    in_path: frozenset[str],
-    stack: list[tuple[str, tuple[str, ...], frozenset[str]]],
-    cycles: list[list[str]],
-    seen_keys: set[frozenset[str]],
-) -> None:
-    """Either record a back-edge cycle or push a forward DFS frame."""
-    if neighbour in in_path:
-        _maybe_record_cycle(path, neighbour, cycles, seen_keys)
-    else:
-        stack.append((neighbour, path + (neighbour,), in_path | {neighbour}))
+    """Follow the links from one node, and record each link that leads back into the current path."""
+    path, todo = [start], [iter(links.get(start, []))]
+    while path:
+        neighbour = next(todo[-1], None)
+        if neighbour is None:
+            finished.add(path.pop())
+            todo.pop()
+        elif neighbour in path:
+            _maybe_record_cycle(tuple(path), neighbour, cycles, seen_keys)
+        elif neighbour not in finished:
+            path.append(neighbour)
+            todo.append(iter(links.get(neighbour, [])))
 
 
 def _maybe_record_cycle(

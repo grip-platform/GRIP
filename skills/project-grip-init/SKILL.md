@@ -4,7 +4,6 @@ description: >
   Initialises GRIP infrastructure for new projects with session inheritance and identity checks.
   Use when first starting GRIP in an uninitialised project or after cloning to new machine.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /init-grip

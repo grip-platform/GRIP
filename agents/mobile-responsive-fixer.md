@@ -3,6 +3,7 @@ name: mobile-responsive-fixer
 description: Fix mobile responsiveness issues — dvh fallbacks, touch targets, viewport units, container queries
 model: sonnet
 effort: medium
+effort_reason: "Set with many others on 2026-04-04. Not tested yet."
 tools: [Read, Edit, Grep, Glob, Bash]
 skills: [mobile-responsive-ui, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["HTML/CSS edits", "/audit-mobile-responsive --fix", "responsive issues"]

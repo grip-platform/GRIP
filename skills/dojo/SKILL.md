@@ -2,7 +2,6 @@
 name: dojo
 description: Teach yourself GRIP by USING GRIP. Three hands-on lessons (prompt-coach, save+recall, converge), each gated on a command that demonstrably ran — never on grading prose. Comprehension checks are A/B/C text (survive channels-suppressed AskUserQuestion). Delight rides the existing sigil passport; flourishes are learner-invoked only, the floor is silence. Use when the operator invokes /dojo or wants a guided, runnable intro to GRIP's core moves.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - "/dojo"

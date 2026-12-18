@@ -2,7 +2,6 @@
 name: heal
 description: Self-healing diagnostic and repair for GRIP infrastructure. Detects anomalies across hooks, skills, agents, git state, and configuration, then converges on fixes. Use when GRIP feels broken, hooks are erroring, or after upgrades.
 disable-model-invocation: true
-effort: high
 ---
 
 # /heal — GRIP Self-Healing Engine

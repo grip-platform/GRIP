@@ -2,7 +2,6 @@
 name: gitgo
 description: Comprehensive git health diagnostic in one command. Use when checking repository status, finding uncommitted work, unpushed commits, or diagnosing git issues.
 status: Active
-effort: medium
 version: 1.1.0
 triggers:
   - /gitgo

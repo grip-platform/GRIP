@@ -2,7 +2,6 @@
 name: pre-mortem-facilitation
 description: Facilitate pre-mortem exercises to identify failure modes before they happen. Use when planning major initiatives or when team confidence is high (hubris check).
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /pre-mortem

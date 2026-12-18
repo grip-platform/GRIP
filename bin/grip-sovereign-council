@@ -81,6 +81,7 @@ from sovereign_council import (  # noqa: E402
     _council_merkle_root,
     _seal_idr,
     _verify_idr,
+    distinct_vendors,
     fan_out,
     judge,
     load_verify_keys,
@@ -347,6 +348,20 @@ def _print_no_quorum(answered: int, total: int) -> None:
     print("  would be the judge answering the question by itself.")
 
 
+def _print_not_a_council(n_answers: int, n_vendors: int) -> None:
+    """Flag a verdict that rests on too little cross-provider diversity to be
+    a council, even though a judge DID render one — unlike NO QUORUM above,
+    where no judge ran at all. rules/exogenous-anchor-law.md's point is that
+    the verifier is never the author's family; a judge ranking answers from
+    one vendor (or none) is ranking that vendor's own opinion, formatted as a
+    panel.
+    """
+    print(f"  *** NOT A COUNCIL *** — {n_answers} substantive answer(s) from only "
+          f"{n_vendors} distinct vendor(s).")
+    print("  A verdict needs more than one vendor's eyes on the question to be a")
+    print("  cross-provider check; treat this one as a single opinion, not a council.")
+
+
 def _print_provenance(sha: str, idr_id: "str | None", *, sealed_at: str = "",
                       record_path: "pathlib.Path | None" = None) -> None:
     """Print the seal, and how to get back to it.
@@ -423,6 +438,11 @@ def render(prompt: str, results: list, total: float, verdict: dict, sha: str,
     cut_note = f" ({len(cut)} cut off)" if cut else ""
     print(f"  speakers answered : {len(ok)}/{len(results)}{cut_note}"
           f"   |   parallel overlap: {overlap*100:.0f}%")
+    vendors = distinct_vendors(ok)
+    print(f"  distinct vendors  : {len(vendors)} substantive"
+          f"   ({', '.join(vendors) if vendors else 'none'})")
+    if len(vendors) < 2:
+        _print_not_a_council(len(ok), len(vendors))
     if ac:
         print(f"  Anthropic calls   : {ac}   (operator-directed temporary seat"
               " — judge non-Anthropic)")
@@ -465,6 +485,12 @@ def cmd_show(record_ref: str, *, brief: bool = False) -> int:
     _print_judge(judge_rec.get("model", "?"), judge_rec.get("best", "?"),
                  judge_rec.get("synthesis", ""),
                  truncated=bool(judge_rec.get("truncated")))
+    # Absent on a record sealed before this field existed, which reads as
+    # "not flagged" — honest, since an old record's vendor diversity was
+    # never measured and this must not retroactively assert it either way.
+    if record.get("quorum_met") is False:
+        _print_not_a_council(record.get("substantive_answers", 0),
+                             len(record.get("substantive_vendors", [])))
     print("─" * _BORDER_W)
     _print_provenance(record.get("sha256", ""), record.get("idr_id"),
                       sealed_at=record.get("sealed_at", ""), record_path=path)

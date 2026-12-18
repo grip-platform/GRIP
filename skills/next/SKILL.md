@@ -2,7 +2,6 @@
 name: next
 description: The canonical "go to next session" handoff — ONE command for the end-of-session ritual when auto-compact is OFF. Settles current work, then runs the existing handoff trio (/ultraprompt → /save → /ultraclear) in order and tells you it is safe to /clear then /exit. A thin sequencer — reimplements nothing; each sub-skill owns its own behaviour and honest degradation. Use for "/next", "go to next session", "wrap up and exit", "handoff and exit", "finish up, save, and let me exit".
 status: Active
-effort: low
 version: 1.0.0
 user_invocable: true
 invocable_name: next

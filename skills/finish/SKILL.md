@@ -178,6 +178,12 @@ does (plain English)" — WHY before HOW — before any path/flag/metric. The
 in-session concision style does NOT license a compressed PR body. If the branch
 already has a PR, skip creation and reuse its URL.
 
+When the change touches a GRIP web app (such as `apps/grip-web`), run
+`bin/grip-seatbelt run --app <app folder>` (skill `/seatbelt`) and paste its one
+advisory line into the PR body's test plan. It checks the app's own build in a
+sandboxed browser. Its verdict is advice only: it never holds or allows a merge,
+and Step 7's rule is unchanged.
+
 ### Step 6 — AGORA review → verdict-gated convergence
 
 Opening the PR **starts a loop**, never a passive wait

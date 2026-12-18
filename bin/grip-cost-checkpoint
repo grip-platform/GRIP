@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Hourly cost checkpoint. Appends one JSON line per run; spends ZERO Claude
+# tokens (ccusage reads local JSONL transcripts, it does not call the API).
+# Target: cost_per_hour <= 20. Two consecutive hours > 25 means the plan is
+# not working -- stop and re-measure rather than hoping.
+set -uo pipefail
+# launchd runs this with the bare system PATH (no EnvironmentVariables key in
+# the plist), so npx at /opt/homebrew/bin is invisible there even though it
+# resolves fine interactively -- every hourly run silently logged "ccusage
+# returned nothing" for 13 straight hours until this was traced (2026-09-23).
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+LOG="${CLAUDE_DIR:-$HOME/.claude}/state/cost/checkpoints.jsonl"
+mkdir -p "$(dirname "$LOG")"
+# Pinned to the major version observed working (2026-12-15): a future major
+# bump can change the JSON shape (field names, nesting) without warning, and
+# an unattended hourly job must not silently start writing blank numbers
+# that still look like a successful row. Bump deliberately, not by drift.
+out="$(npx -y ccusage@20 blocks --active --json 2>/dev/null)" || out=""
+ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [ -z "$out" ]; then
+  # A quiet hour with no active block is NOT an error on its own -- ccusage
+  # normally still prints {"blocks":[]} for that (handled below, as a row
+  # with null cost, not this branch). Reaching here means ccusage/npx
+  # produced no stdout at all; this stays an "error" row because that is
+  # genuinely unusual, but the wording no longer implies only breakage.
+  printf '{"ts":"%s","error":"ccusage returned nothing (no stdout -- idle block, or ccusage/npx unavailable)"}\n' "$ts" >> "$LOG"
+  exit 0
+fi
+printf '%s' "$out" | TS="$ts" python3 -c '
+import json,sys,os
+ts=os.environ["TS"]
+try:
+    d=json.load(sys.stdin)
+    b=(d.get("blocks") or [{}])[-1]
+    row={"ts":ts,"cost":b.get("costUSD"),
+         "per_hour":(b.get("burnRate") or {}).get("costPerHour"),
+         "model":sorted(set(b.get("models") or []))}
+except Exception as e:
+    row={"ts":ts,"error":"parse: %s" % e}
+print(json.dumps(row))
+' >> "$LOG" 2>/dev/null || printf '{"ts":"%s","error":"parse failed"}\n' "$ts" >> "$LOG"

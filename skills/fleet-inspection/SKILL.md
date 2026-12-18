@@ -2,7 +2,6 @@
 name: fleet-inspection
 description: Lands every running GRIP session's uncommitted work through PRs, then shows the operator what each session and GRIP as a whole did, on one short local page. Covers minting a run and its landing prompt, waiting for every session's record, checking each record's claims against GitHub, and writing the short judged summary (one-line tldr, at most six things that need the operator, a plain-words paragraph) that the page leads with. Use when the operator wants every session to finish off and land its work, or asks to inspect what the whole fleet did.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-10-02
 updated: 2026-11-26

@@ -2,7 +2,8 @@
 name: context-refresh
 description: Rapidly builds comprehensive mental model of any project at session start
 model: sonnet
-effort: low
+effort: high
+effort_reason: "Its summary steers a whole session. Not tested yet."
 tier: 1
 tools:
   - Read

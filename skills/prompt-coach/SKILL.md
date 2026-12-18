@@ -2,7 +2,6 @@
 name: prompt-coach
 description: Analyze user prompts and suggest improvements for clarity, specificity, and GRIP feature usage.
 status: Active
-effort: low
 version: 1.0.0
 triggers: ["/prompt-coach", "improve my prompt", "help me ask better"]
 integrates: [auto_skill_generator.py, converge/SKILL.md]

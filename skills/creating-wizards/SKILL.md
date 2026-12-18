@@ -2,7 +2,6 @@
 name: creating-wizards
 description: Meta-skill for building multi-step AskUserQuestion wizard flows. Use when designing onboarding, configuration, or any multi-question user interaction. Codifies anti-patterns, branching logic, and progressive disclosure.
 status: Active
-effort: medium
 version: 1.1.0
 triggers:
   - designing multi-step question flows

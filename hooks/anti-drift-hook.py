@@ -24,7 +24,6 @@ Version: 1.0.0
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,7 +60,7 @@ def log_hook(level: str, message: str):
     """Append to GRIP hook log."""
     try:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with open(HOOK_LOG, "a") as f:
+        with open(HOOK_LOG, "a", encoding="utf-8") as f:
             f.write(f"{ts} [ANTI-DRIFT][{level}] {message}\n")
     except Exception:
         pass
@@ -77,12 +76,12 @@ def load_state() -> dict:
     }
     if DRIFT_STATE.exists():
         try:
-            state = json.loads(DRIFT_STATE.read_text())
+            state = json.loads(DRIFT_STATE.read_text(encoding="utf-8"))
             for k, v in default.items():
                 if k not in state:
                     state[k] = v
             return state
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):  # ValueError: a JSON error, or a byte that is not valid UTF-8
             pass
     return default
 
@@ -90,7 +89,7 @@ def load_state() -> dict:
 def save_state(state: dict):
     """Persist drift state."""
     try:
-        DRIFT_STATE.write_text(json.dumps(state, indent=2))
+        DRIFT_STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
         DRIFT_STATE.chmod(0o600)
     except OSError:
         pass
@@ -196,22 +195,32 @@ def detect_topic_drift(prior_paths: list, current_keywords: set) -> tuple:
 
 
 def get_instance_next_up() -> list:
-    """Read remaining items from most recent instance JSON."""
+    """Read remaining items from most recent instance JSON.
+
+    The project folder is named with the shared encoder (GRIP#6821). A name made
+    by hand from '/' and '.' is an absolute path on Windows, so the join left
+    projects/ and the reader looked beside the working folder. Both files are
+    read as UTF-8, which is how GRIP writes them.
+    """
     try:
-        project_encoded = os.getcwd().replace("/", "-").replace(".", "-")
-        grip_dir = CLAUDE_DIR / "projects" / project_encoded / "grip"
+        from path_encoding import project_dir
+
+        grip_dir = project_dir(os.getcwd(), CLAUDE_DIR) / "grip"
         index_file = grip_dir / "index.json"
         if not index_file.exists():
             return []
 
-        with open(index_file) as f:
+        with open(index_file, encoding="utf-8") as f:
             index = json.load(f)
 
-        instances = index.get("instances", [])
-        if not instances:
+        from next_step_block import select_latest_instance
+
+        # The newest entry by serialized_at, not the last one (GRIP#10181).
+        latest = select_latest_instance(index.get("instances", []))
+        if not latest:
             return []
 
-        latest_id = instances[-1].get("instance_id", "")
+        latest_id = latest.get("instance_id", "")
         if not latest_id:
             return []
 
@@ -219,7 +228,7 @@ def get_instance_next_up() -> list:
         if not inst_file.exists():
             return []
 
-        with open(inst_file) as f:
+        with open(inst_file, encoding="utf-8") as f:
             inst = json.load(f)
 
         next_up = inst.get("next_up", {})
@@ -258,9 +267,12 @@ def get_kono_unfinished() -> str:
 def get_uncommitted_summary() -> str:
     """Summarize uncommitted changes."""
     try:
-        result = subprocess.run(
+        # run_text names UTF-8, as get_kono_unfinished does. Only the lines are
+        # counted here, so a character it had to replace changes nothing.
+        from _compat import run_text
+        result = run_text(
             ["git", "status", "--porcelain"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, timeout=5,
         )
         lines = [l for l in result.stdout.strip().split("\n") if l.strip()]
         if lines:

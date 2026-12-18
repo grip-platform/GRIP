@@ -2,7 +2,6 @@
 name: bouncing-instances
 description: Cyclical renewal for GRIP through the Big Bounce pattern. Resets system while preserving essential infrastructure and patterns. Use when invoking /bounce or requesting fresh start.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - grip bounce

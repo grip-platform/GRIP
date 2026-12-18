@@ -12,8 +12,8 @@ no new storage format, no lock server. It reuses the existing
 ``cache/task-claims.json`` registry and its ``FileLock``, and adds only the
 pickup policy the agent needs:
 
-    pick_claimable(issues, session_id) -> the first issue this worker may work,
-                                          already claimed for it, or None.
+    pick_claimable(issues, session_id) -> the highest-priority issue this worker
+                                          may work, already claimed for it, or None.
 
 Two independent gates, cheapest first:
 
@@ -103,6 +103,16 @@ def has_open_pr(number: int) -> bool:
         return False
 
 
+def _priority_rank(issue) -> int:
+    """P0 is most urgent, P3 least, and an issue without a P-label comes last."""
+    labels = issue.get("labels", []) if isinstance(issue, dict) else []
+    names = [label.get("name", "") if isinstance(label, dict) else str(label)
+             for label in labels]
+    ranks = [int(name[-1]) for name in names
+             if len(name) == 2 and name[0].upper() == "P" and name[1] in "0123"]
+    return min(ranks, default=4)
+
+
 def pick_claimable(
     issues: Iterable,
     session_id: str,
@@ -110,22 +120,21 @@ def pick_claimable(
     pr_probe: Optional[Callable[[int], bool]] = None,
     ttl_hours: int = ISSUE_TTL_HOURS,
 ) -> Optional[dict]:
-    """Return the first issue this session may work, having claimed it.
+    """Claim the highest-priority available issue, independent of input order.
 
-    Walks ``issues`` in the caller's priority order and returns the first one
-    that is not already being worked -- claiming it atomically before returning,
-    so a concurrent worker calling this with the same list gets a DIFFERENT
-    issue (or None when every candidate is taken).
+    P0-P3 labels determine priority, with the highest level winning when an
+    issue has several. Issue number breaks ties. Every worker therefore walks
+    the same deterministic backlog before the lease and open-PR gates skip work
+    already being done.
 
     Returns the issue record as given, with ``claim_id`` added, or None.
     """
     claims = claims or TaskClaims()
     probe = pr_probe if pr_probe is not None else has_open_pr
+    candidates = [(_priority_rank(issue), issue_number(issue), issue)
+                  for issue in issues if issue_number(issue) is not None]
 
-    for issue in issues:
-        number = issue_number(issue)
-        if number is None:
-            continue
+    for _, number, issue in sorted(candidates, key=lambda row: (row[0], row[1])):
         if probe(number):
             continue  # another machine is already on it (advisory)
         cid = claim_id(number)

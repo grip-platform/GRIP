@@ -25,7 +25,6 @@ All subcommands delegate to `lib/org_switcher.py`:
 ```bash
 python3 ~/.claude/lib/org_switcher.py status [slug]
 python3 ~/.claude/lib/org_switcher.py onboard <slug>
-python3 ~/.claude/lib/org_switcher.py inject-env [slug]
 python3 ~/.claude/lib/org_switcher.py verify
 python3 ~/.claude/lib/org_switcher.py list
 ```

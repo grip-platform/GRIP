@@ -2,7 +2,6 @@
 name: send-whatsapp
 description: Send any content to a WhatsApp recipient via grip-channel. Accepts text, files, structured data, notes, function output — GRIP infers the delivery type. Guaranteed delivery via inner converge loop (3-attempt retry + escalation). V>>'s number is pre-configured. Configurable for any recipient.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-02
 triggers:

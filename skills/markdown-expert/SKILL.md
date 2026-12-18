@@ -4,7 +4,6 @@ description: Enforce markdown linting standards for all documentation to prevent
 auto_generated: true
 generation_date: 2025-01-14
 status: Active
-effort: low
 ---
 
 # Markdown Expert

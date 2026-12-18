@@ -3,6 +3,7 @@ name: decision-chain-publisher
 description: Keep GRIP's public decision-chain site current from the signed IDR chain — render + verify + dry-run build, idempotently (Banach fixed point, no spurious commit on an unchanged chain). NEVER pushes; the live publish is the operator's gated step.
 model: haiku
 effort: low
+effort_reason: "One tested script does the work, so the level changes little."
 tools: [Read, Bash, Grep, Glob]
 skills: [dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["/publish-chain", "decision chain stale", "after closeout", "idr-public.jsonl changed"]

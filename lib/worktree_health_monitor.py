@@ -10,10 +10,12 @@ Requires: git
 
 import argparse
 import json
-import shutil
+import os
+import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -46,6 +48,7 @@ class WorktreeInfo:
     is_detached: bool = False
     prunable: bool = False
     prunable_reason: Optional[str] = None
+    locked: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,6 +122,8 @@ def parse_porcelain_output(raw: str) -> List[dict]:
             current["detached"] = True
         elif line == "bare":
             current["bare"] = True
+        elif line == "locked" or line.startswith("locked "):
+            current["locked"] = True
         elif line.startswith("prunable "):
             current["prunable"] = line[len("prunable "):]
 
@@ -330,6 +335,7 @@ def classify_worktrees(
             is_detached=is_detached,
             prunable=prunable,
             prunable_reason=prunable_reason,
+            locked=wt.get("locked", False),
         )
         infos.append(info)
 
@@ -442,41 +448,122 @@ def scan_worktrees(
 # ---------------------------------------------------------------------------
 
 
+# The link grip-worktree.sh makes in every worktree. It is never anybody's work.
+VENV_LINK = "venv"
+# Ignored files that a tool writes again by itself. Any other ignored file is work: a draft in
+# docs/, or a signed record in state/precog/, is in no commit and `git status` does not show it.
+REBUILT = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.ruff_cache|\.mypy_cache|node_modules|\.next|\.turbo)/"
+                     r"|\.py[co]$|^(logs|cache)/|^venv$|^\.infra-tests-passed$")
+UNREADABLE = "git could not read it"
+
+
+def folders_in_use() -> Optional[List[str]]:
+    """Working folders of the programs that run now, or None when this machine cannot say.
+
+    Only this user's programs: the system does not show where another user's program runs.
+    """
+    if os.path.exists("/proc/self/cwd"):
+        return [folder for folder in map(_read_link, Path("/proc").glob("[0-9]*/cwd")) if folder]
+    try:
+        listed = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return [line[1:] for line in listed.stdout.splitlines() if line.startswith("n/")] or None
+
+
+def _read_link(link: Path) -> str:
+    """Where a link points, or "" for a program that just ended or belongs to another user."""
+    try:
+        return os.readlink(link)
+    except OSError:
+        return ""
+
+
+def _unsaved_work(path: str) -> str:
+    """Say what git holds here and nowhere else, or "" when there is nothing."""
+    try:
+        status = _run_git(["status", "--porcelain", "--ignored=matching"], cwd=path)
+        loose = _run_git(["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"], cwd=path)
+    except (OSError, subprocess.TimeoutExpired):
+        return UNREADABLE
+    if status.returncode or loose.returncode:
+        return UNREADABLE
+    lines = [line for line in status.stdout.splitlines() if line != f"?? {VENV_LINK}"]
+    changes = [line for line in lines if not line.startswith("!! ")]
+    if changes:
+        return f"{len(changes)} uncommitted change(s)"
+    ignored = [line[3:] for line in lines if not REBUILT.search(line[3:])]
+    if ignored:
+        return f"{len(ignored)} file(s) or folder(s) that git ignores, such as {ignored[0]}"
+    commits = int(loose.stdout.strip() or 0)
+    return f"{commits} commit(s) on no branch" if commits else ""
+
+
+def reason_to_keep(path: str, in_use: Optional[List[str]]) -> str:
+    """Say why deleting this worktree could lose work, or "" when it cannot.
+
+    Unknown is never "clean": a worktree stays when git cannot read it, and when this
+    machine cannot say which folders are in use.
+    """
+    if not os.path.exists(path):
+        return ""
+    if in_use is None:
+        return "cannot tell whether a program is running in it"
+    here = os.path.realpath(path)
+    if any(folder == here or folder.startswith(here + os.sep) for folder in in_use):
+        return "a program is running in it"
+    return _unsaved_work(path)
+
+
+def _remove_without_force(path: str, repo: str) -> str:
+    """Let git remove one worktree. Returns "", or the reason why it is still there.
+
+    Git refuses a worktree with an untracked file, and GRIP's own venv link is one. So the
+    link goes first, and it comes back when git refuses.
+    """
+    link = Path(path) / VENV_LINK
+    try:
+        target = os.readlink(link) if link.is_symlink() else None
+        if target is not None:
+            link.unlink()
+        done = _run_git(["worktree", "remove", path], cwd=repo)
+        if done.returncode == 0:
+            return ""
+        if target is not None:
+            link.symlink_to(target)
+    except (OSError, subprocess.TimeoutExpired) as error:  # one folder must not end the whole run
+        return f"it could not be removed: {error}"
+    return (done.stderr.strip().splitlines() or ["git refused, with no reason"])[-1]
+
+
 def clean_worktrees(
     report: HealthReport,
     dry_run: bool = True,
     verbose: bool = False,
 ) -> List[str]:
-    """Remove worktrees that are STALE or ORPHANED.
+    """Remove the STALE and ORPHANED worktrees that hold nothing to lose.
 
-    Returns list of paths that were (or would be) removed.
-    Never removes HEALTHY or CONFLICTING worktrees.
-    Never removes the main worktree.
+    Returns the paths that were removed, or that would be. A worktree stays when it has
+    uncommitted changes, ignored files that no tool writes again, or commits on no branch. It
+    also stays when a program runs in it, when it is locked, or when any of that cannot be read.
+    Never removes the main worktree, or a HEALTHY or CONFLICTING one.
     """
+    candidates = [wt for wt in report.worktrees if wt.status in (STALE, ORPHANED) and not (wt.is_main or wt.is_bare)]
+    if not candidates:
+        return []
+    in_use = folders_in_use()
+    with ThreadPoolExecutor(8) as pool:
+        reasons = list(pool.map(lambda wt: "it is locked" if wt.locked else reason_to_keep(wt.path, in_use), candidates))
+
     removed: List[str] = []
-
-    for wt in report.worktrees:
-        if wt.is_main or wt.is_bare:
-            continue
-        if wt.status not in (STALE, ORPHANED):
-            continue
-
-        removed.append(wt.path)
-
+    for wt, reason in zip(candidates, reasons):
+        if not (reason or dry_run):  # look again, because somebody may have moved in since the first look
+            reason = reason_to_keep(wt.path, folders_in_use()) or _remove_without_force(wt.path, repo=report.worktrees[0].path)
+        if not reason:
+            removed.append(wt.path)
         if verbose:
-            action = "Would remove" if dry_run else "Removing"
+            action = f"Kept, {reason}" if reason else "Would remove" if dry_run else "Removed"
             print(f"  {action}: {wt.path} ({wt.status}, {wt.age_hours:.1f}h, {wt.disk_mb:.1f}MB)")
-
-        if not dry_run:
-            # First try git worktree remove
-            result = _run_git(["worktree", "remove", "--force", wt.path])
-            if result.returncode != 0:
-                # Fallback: manual removal + prune
-                wt_path = Path(wt.path)
-                if wt_path.exists():
-                    shutil.rmtree(str(wt_path))
-                _run_git(["worktree", "prune"])
-
     return removed
 
 
@@ -552,7 +639,7 @@ Examples:
     parser.add_argument(
         "--clean",
         action="store_true",
-        help="Remove stale and orphaned worktrees",
+        help="Remove stale and orphaned worktrees that hold no unsaved work",
     )
     parser.add_argument(
         "--dry-run",
@@ -607,10 +694,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             verbose=args.verbose,
         )
         action = "Would remove" if args.dry_run else "Removed"
-        print(f"{action} {len(removed)} worktree(s)")
-        if removed and args.verbose:
-            for p in removed:
-                print(f"  - {p}")
+        kept = report.stale_count + report.orphaned_count - len(removed)
+        print(f"{action} {len(removed)} worktree(s), kept {kept} that hold work or are in use")
         if not args.dry_run and removed:
             # Re-scan after cleaning for accurate report
             try:

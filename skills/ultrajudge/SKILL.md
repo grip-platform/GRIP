@@ -2,7 +2,6 @@
 name: ultrajudge
 description: Multi-model verdict council with role assignment (devil/pragmatist/futurist/integrator/historian). N models render verdicts under assigned perspectives, weighted into a decision matrix with explicit dissents. Joins /ultrathink, /ultraplan, /ultrareview, /ultraread as the verdict limb of the ultra* family.
 command: /ultrajudge
-effort: medium
 version: 1.0.0
 triggers:
   - /ultrajudge

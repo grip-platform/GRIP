@@ -65,6 +65,8 @@ def _git(cwd: Path, *args: str) -> str:
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_GIT_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired):

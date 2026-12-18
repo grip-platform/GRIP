@@ -2,7 +2,6 @@
 name: bash-command-safety
 description: Prevents bash syntax errors from semicolons after command substitution in eval contexts
 status: Active
-effort: low
 auto_generated: true
 generation_date: 2025-12-03T10:35:52Z
 source_pattern: semicolon-after-subshell

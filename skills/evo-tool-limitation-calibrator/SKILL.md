@@ -2,7 +2,6 @@
 name: evo-tool-limitation-calibrator
 description: "Distinguishes genuine tool limitations from intentional GRIP gate blocks during /evo calibration. Provides evidence keywords that dynamically enrich the calibration pipeline."
 status: Active
-effort: low
 version: 1.0.0
 lineage: genesis:evo:facet:tool_limitation
 friction_type: tool_limitation

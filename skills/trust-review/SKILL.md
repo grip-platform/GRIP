@@ -2,7 +2,6 @@
 name: trust-review
 description: Run GRIP governance audit answering 6 accountability questions with evidence from the live installation. Use when demonstrating governance to prospects, auditing system health, or preparing for security reviews.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /trust-review

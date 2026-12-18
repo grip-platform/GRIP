@@ -38,6 +38,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+try:
+    from _compat import grip_python
+except ImportError:  # imported as lib.rsi.optimal, with the repository root on the path
+    from lib._compat import grip_python
+
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", str(Path.home() / ".claude")))
 STATE_DIR = CLAUDE_DIR / "state" / "rsi"
 OPTIMAL_STATE_FILE = STATE_DIR / "rsi-optimal-state.json"
@@ -114,7 +119,7 @@ def register_hypothesis(
     import subprocess
     deadline = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     cmd = [
-        "python3", str(CLAUDE_DIR / "lib" / "hypothesis_engine.py"),
+        grip_python(CLAUDE_DIR), str(CLAUDE_DIR / "lib" / "hypothesis_engine.py"),
         "register",
         "--pr", str(pr_number), "--claim", claim,
         "--metric", metric, "--prediction", prediction,
@@ -126,8 +131,8 @@ def register_hypothesis(
             env={**os.environ, "PYTHONPATH": str(CLAUDE_DIR)},
         )
         for line in result.stdout.splitlines():
-            if line.startswith("H"):
-                return line.strip().split()[0]
+            if line.startswith("Registered H"):  # "Registered H123: the claim"
+                return line.split()[1].rstrip(":")
     except (subprocess.TimeoutExpired, OSError):
         pass
     return ""

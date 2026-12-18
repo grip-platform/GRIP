@@ -2,7 +2,6 @@
 name: styling-slack-blocks
 description: Creates beautiful, consistent Slack Block Kit messages for GRIP notifications. Use when composing Slack messages, heartbeats, alerts, or digests that need rich formatting.
 status: Reference (styling reference — not for update posts)
-effort: high
 version: 1.1.0
 created: 2026-03-06
 triggers:

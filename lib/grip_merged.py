@@ -323,13 +323,13 @@ def save_merged_instance(merged: MergedGRIP, instances_dir: Path) -> Path:
 
     # Save instance file
     output_file = instances_dir / f"{merged.get_instance_id()}.json"
-    with open(output_file, 'w') as f:
+    with open(output_file, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=2, default=str)
 
     # Update index
     index_file = instances_dir / "index.json"
     if index_file.exists():
-        with open(index_file, 'r') as f:
+        with open(index_file, 'r', encoding='utf-8') as f:  # the index is UTF-8 (GRIP#10181)
             index = json.load(f)
     else:
         index = {'instances': [], 'branches': {}}
@@ -359,7 +359,7 @@ def save_merged_instance(merged: MergedGRIP, instances_dir: Path) -> Path:
         'is_merge': True
     }
 
-    with open(index_file, 'w') as f:
+    with open(index_file, 'w', encoding='utf-8') as f:
         json.dump(index, f, indent=2)
 
     return output_file

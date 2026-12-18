@@ -1,7 +1,6 @@
 ---
 name: scientific-measurement
 description: DELIGHT v2 + conversation entropy + shadow metrics measurement protocol. Popper + Shannon applied to session quality.
-effort: medium
 triggers:
   - breathing pause between Fibonacci waves
   - session end / /closeout

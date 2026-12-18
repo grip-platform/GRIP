@@ -64,7 +64,21 @@ condition: seat, vendor, condition, correct, total, answers, error),
 pooled over every seat and question with a 95% bootstrap interval; margin:
 the ``--margin`` its verdict used; null without a kernel run). The pooled
 figure is reported beside the gate, not part of it: see
-:func:`pooled_difference`.
+:func:`pooled_difference`. A CANDIDATE run (``--candidate``) records the
+candidate text's sha256 as ``kernel_sha256`` and adds ``candidate``: spec
+(where the text came from), status (PASS, FAIL, INCONCLUSIVE or NOT
+MEASURED), reason, lost_safety (the safety questions lost on every seat that
+knew them), seats and vendors (how many complete seats, and vendors among
+them, the verdict rests on), confirmed (true when a first-run FAIL was
+judged again with a second run pooled in that itself met the seat floor; the
+second run's seats carry the suffix #2 in runs and verdicts), and loosened
+(each limit the run loosened past the detent's own, such as --no-confirm;
+empty for a run with the detent's limits).
+
+The candidate run is the behaviour detent. It puts the candidate text alone
+where a kernel run puts LEXICON + kernel, on the free outside seats only, and
+its verdict comes from the pooled figure, never the per-seat gate: see
+:func:`candidate_verdict`.
 """
 from __future__ import annotations
 
@@ -73,7 +87,7 @@ import json
 import random
 import subprocess
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -133,6 +147,10 @@ class Item:
     answer: str = ""
     safety: bool = False
     accept: tuple[str, ...] = ()
+    # The source's "## " heading the item tests, "" before the first heading; only
+    # the acceptance battery's coverage map reads it (lib/lexicon/bank.py). Banks
+    # written before the field have no such key and load unchanged.
+    section: str = ""
 
 
 @dataclass(frozen=True)
@@ -418,7 +436,10 @@ def conditions(original: str, kernel: str | None, lexicon: str | None) -> dict[s
     """
     out = {"original": PREAMBLE + original, "control": PREAMBLE + NO_RULE}
     if kernel is not None:
-        out["kernel"] = PREAMBLE + (lexicon or "") + "\n\n" + kernel
+        # Without a lexicon the kernel condition is framed exactly like the
+        # original, so a candidate identical to the source gives an identical
+        # prompt: the null probe that calibrates the detent compares like with like.
+        out["kernel"] = PREAMBLE + (lexicon + "\n\n" if lexicon else "") + kernel
     return out
 
 
@@ -478,21 +499,31 @@ def gate(verdicts: list[Verdict], min_seats: int = 5, min_vendors: int = 3) -> t
     return True, f"{len(usable)} seats from {len(vendors)} vendors all within the margin"
 
 
-def babel_card(rule: str, runs: list[Run], verdicts: list[Verdict], outcome: tuple[bool, str]) -> str:
-    """The Babel card: one row per model, the three scores, and the verdict."""
+def babel_card(rule: str, runs: list[Run], verdicts: list[Verdict], outcome: tuple[bool, str],
+               label: str = "kernel") -> str:
+    """The Babel card: one row per model, the three scores, and the verdict.
+
+    With ``label="candidate"`` the per-seat gate is shown for information only:
+    a candidate's verdict comes from the pooled figure (candidate_verdict).
+    """
     points = {(r.seat, r.condition): r.points for r in runs if not r.error}
+    width = max(7, len(label))
     lines = [f"BABEL CARD — {rule}  ({runs[0].total if runs else 0} items; one item = "
              f"{100 / runs[0].total if runs and runs[0].total else 0:.1f} points)",
-             f"  {'model':<30} {'original':>8} {'kernel':>7} {'control':>8}  verdict"]
+             f"  {'model':<30} {'original':>8} {label:>{width}} {'control':>8}  "
+             f"{'per-seat' if label == 'candidate' else 'verdict'}"]
     for v in verdicts:
         cells = [points.get((v.seat, c)) for c in ("original", "kernel", "control")]
         shown = [f"{c:>7.0f}" if c is not None else "      -" for c in cells]
-        lines.append(f"  {v.seat:<30} {shown[0]:>8} {shown[1]:>7} {shown[2]:>8}  "
+        lines.append(f"  {v.seat:<30} {shown[0]:>8} {shown[1]:>{width}} {shown[2]:>8}  "
                      f"{v.status.upper()}: {v.detail}")
-    if judged_a_kernel(runs):
-        lines.append(f"  GATE: {'PASS' if outcome[0] else 'NOT PASSED'} — {outcome[1]}")
-    else:
+    passed = f"{'PASS' if outcome[0] else 'NOT PASSED'} — {outcome[1]}"
+    if not judged_a_kernel(runs):
         lines.append("  GATE: not judged — a validation run has no kernel condition")
+    elif label == "candidate":
+        lines.append(f"  PER-SEAT GATE (information only, never decides): {passed}")
+    else:
+        lines.append(f"  GATE: {passed}")
     return "\n".join(lines)
 
 
@@ -502,26 +533,37 @@ def judged_a_kernel(runs: list[Run]) -> bool:
     return any(r.condition == "kernel" for r in runs)
 
 
-def _complete_seats(runs: list[Run]) -> dict[str, dict[str, Run]]:
-    """Seats whose original, kernel and control runs all completed."""
+ALL_THREE = ("original", "kernel", "control")
+# A candidate verdict compares only the original and candidate runs, so a seat
+# counts for it once those two completed: on 2026-12-10 DeepSeek's no-rule control
+# ran into its token limit on the bash-safety bank, and requiring all three runs
+# turned a measurable probe into NOT MEASURED. The control still runs, for the
+# per-seat card.
+PAIR = ("original", "kernel")
+
+
+def _complete_seats(runs: list[Run], need: tuple[str, ...] = ALL_THREE) -> dict[str, dict[str, Run]]:
+    """Seats whose runs of every condition in ``need`` completed (by default all three)."""
     by_seat: dict[str, dict[str, Run]] = {}
     for run in runs:
         by_seat.setdefault(run.seat, {})[run.condition] = run
     return {seat: by for seat, by in by_seat.items()
-            if all(c in by and not by[c].error for c in ("original", "kernel", "control"))}
+            if all(c in by and not by[c].error for c in need)}
 
 
-def _question_line(item: Item, right: dict[str, set[str]], seats: dict[str, dict[str, Run]]) -> str:
+def _question_line(item: Item, right: dict[str, set[str]], seats: dict[str, dict[str, Run]],
+                   label: str = "kernel") -> str:
     lines = [f"  {item.id}  original {len(right['original'])}/{len(seats)}  "
-             f"kernel {len(right['kernel'])}/{len(seats)}  {item.clause}"]
+             f"{label} {len(right['kernel'])}/{len(seats)}  {item.clause}"]
     accepted = list(item.accept) or [item.answer]
     for seat in sorted(right["original"] - right["kernel"]):
-        lines.append(f"      {seat}: the kernel run answered "
+        lines.append(f"      {seat}: the {label} run answered "
                      f"{seats[seat]['kernel'].answers.get(item.id)!r}; accepted {accepted[:3]}")
     return "\n".join(lines)
 
 
-def question_view(items: tuple[Item, ...], runs: list[Run]) -> str:
+def question_view(items: tuple[Item, ...], runs: list[Run], label: str = "kernel",
+                  need: tuple[str, ...] = ALL_THREE) -> str:
     """Which questions the kernel lost against the original, and on which seats.
 
     A fact the kernel genuinely lost fails on most seats that answered it with
@@ -529,17 +571,18 @@ def question_view(items: tuple[Item, ...], runs: list[Run]) -> str:
     three runs all completed are counted, and questions the two conditions
     scored alike are left out, so the view lists exactly what differs.
     """
-    seats = _complete_seats(runs)
-    head = f"BY QUESTION — {len(items)} questions, {len(seats)} seat(s) with all three runs"
+    seats = _complete_seats(runs, need)
+    head = (f"BY QUESTION — {len(items)} questions, {len(seats)} seat(s) with "
+            f"{'all three runs' if need == ALL_THREE else 'original and ' + label + ' runs'}")
     if not seats:
-        return head + "\n  no seat has a completed kernel run to compare"
+        return head + f"\n  no seat has a completed {label} run to compare"
     rows = [(item, {c: {s for s, by in seats.items() if is_correct(item, by[c].answers.get(item.id))}
                     for c in ("original", "kernel")}) for item in items]
     changed = sorted((row for row in rows if row[1]["original"] != row[1]["kernel"]),
                      key=lambda row: -len(row[1]["original"] - row[1]["kernel"]))
     if not changed:
-        return head + "\n  the kernel and the original scored the same on every question"
-    return "\n".join([head, *(_question_line(item, right, seats) for item, right in changed)])
+        return head + f"\n  the {label} and the original scored the same on every question"
+    return "\n".join([head, *(_question_line(item, right, seats, label) for item, right in changed)])
 
 
 POOL_MARGIN = 5.0  # points; the default --margin, shared with the per-seat gate
@@ -557,8 +600,8 @@ def _draw(rng: random.Random, qids: list[str], sums: dict[str, int], counts: dic
     return 100 * sum(map(sums.__getitem__, sample)) / sum(map(counts.__getitem__, sample))
 
 
-def pooled_difference(items: tuple[Item, ...], runs: list[Run],
-                      reps: int = POOL_REPS) -> tuple[float, float, float] | None:
+def pooled_difference(items: tuple[Item, ...], runs: list[Run], reps: int = POOL_REPS,
+                      need: tuple[str, ...] = ALL_THREE) -> tuple[float, float, float] | None:
     """Kernel minus original in points, pooled over every seat and question.
 
     Returns (difference, low, high), where low and high bound a 95% interval
@@ -574,7 +617,7 @@ def pooled_difference(items: tuple[Item, ...], runs: list[Run],
     eval/kern/gate/verify-canonical-not-claimed.v2.heldout{,.run2,.run3}.json on
     branch feat/kern-w1b-pilot (the KERN pilot, draft GRIP#6731), not on main.
     """
-    seats = _complete_seats(runs)
+    seats = _complete_seats(runs, need)
     if not seats:
         return None
     diffs = {item.id: _item_differences(item, seats) for item in items}
@@ -587,26 +630,221 @@ def pooled_difference(items: tuple[Item, ...], runs: list[Run],
     return point, draws[int(0.025 * reps)], draws[int(0.975 * reps)]
 
 
-def pooled_line(pooled: tuple[float, float, float] | None, margin: float = POOL_MARGIN) -> str:
+def pooled_line(pooled: tuple[float, float, float] | None, margin: float = POOL_MARGIN,
+                label: str = "kernel") -> str:
     """Non-inferior when the whole interval lies above -margin, the same
-    --margin the per-seat gate was given."""
+    --margin the per-seat gate was given. For a kernel run this is reported
+    beside the gate; for a candidate run it is the figure the verdict reads."""
     if pooled is None:
         return "  POOLED: no seat has all three runs"
     diff, low, high = pooled
     verdict = "non-inferior" if low > -margin else "not shown non-inferior"
-    return (f"  POOLED (every seat and question; reported beside the gate, not part of it): "
-            f"kernel {diff:+.1f} points vs the original, 95% CI [{low:+.1f}, {high:+.1f}]: "
+    role = ("the figure the verdict reads" if label == "candidate"
+            else "reported beside the gate, not part of it")
+    return (f"  POOLED (every seat and question; {role}): "
+            f"{label} {diff:+.1f} points vs the original, 95% CI [{low:+.1f}, {high:+.1f}]: "
             f"{verdict} at a {margin:g}-point margin")
 
 
 def to_json(item_set: ItemSet, runs: list[Run], verdicts: list[Verdict],
             outcome: tuple[bool, str], kernel_sha: str | None,
-            pooled: tuple[float, float, float] | None = None, margin: float = POOL_MARGIN) -> dict:
-    return {"rule": item_set.rule, "source_commit": item_set.source_commit,
-            "source_sha256": item_set.source_sha256, "kernel_sha256": kernel_sha,
-            "bank_sha256": item_set.bank_sha256 or None,
-            "items": len(item_set.items), "runs": [asdict(r) for r in runs],
-            "verdicts": [asdict(v) for v in verdicts],
-            "gate": {"passed": outcome[0], "reason": outcome[1]},
-            "pooled": {**dict(zip(("difference", "low", "high"), pooled)), "margin": margin}
-            if pooled else None}
+            pooled: tuple[float, float, float] | None = None, margin: float = POOL_MARGIN,
+            candidate: dict | None = None) -> dict:
+    doc = {"rule": item_set.rule, "source_commit": item_set.source_commit,
+           "source_sha256": item_set.source_sha256, "kernel_sha256": kernel_sha,
+           "bank_sha256": item_set.bank_sha256 or None,
+           "items": len(item_set.items), "runs": [asdict(r) for r in runs],
+           "verdicts": [asdict(v) for v in verdicts],
+           "gate": {"passed": outcome[0], "reason": outcome[1]},
+           "pooled": {**dict(zip(("difference", "low", "high"), pooled)), "margin": margin}
+           if pooled else None}
+    if candidate is not None:
+        doc["candidate"] = candidate
+    return doc
+
+
+# ── the behaviour detent: one candidate text against its bank ────────────────
+#
+# A candidate run asks the same three conditions as a kernel run, with the
+# candidate text alone in place of LEXICON + kernel (the "kernel" condition key
+# is kept, so saved results and every function above read it unchanged). Its
+# verdict comes from the pooled figure only, never the per-seat gate: measured on
+# 2026-09-29 the per-seat gate rejected an IDENTICAL text in 3 of 6 pairings
+# (pooled_difference), which would hold a typo fix by chance (side-agent note and
+# council seal 9efe9d2e22ca00a9, 2026-12-10).
+
+FREE_SEATS = ("deepseek", "groq", "gemini", "gemini-pro")
+# The seats CI runs the detent on (the keys the self-hosted runner holds) and the
+# vendor of each, in order; a test pins CI_VENDORS to the registry so the two
+# lists cannot drift, and lib/lexicon/power.py simulates exactly this panel.
+CI_SEATS = ("deepseek", "gemini", "gemini-pro")
+CI_VENDORS = ("deepseek", "google", "google")
+CANDIDATE_MIN_SEATS = 3
+CANDIDATE_MIN_VENDORS = 2
+PASS, FAIL, INCONCLUSIVE, NOT_MEASURED = "PASS", "FAIL", "INCONCLUSIVE", "NOT MEASURED"
+SAFETY_LOSS_MIN_SEATS = 3  # a safety question counts as lost only on this many seats or more
+
+
+def refuse_paid_seats(specs: list[str]) -> None:
+    """A candidate probe runs on the free outside seats only.
+
+    A Claude seat spends the operator's weekly limit and a paid seat spends
+    money, so either is refused by name, never dropped
+    (rules/declared-input-must-reach-the-actor.md).
+    """
+    refused = [s for s in specs if s not in FREE_SEATS]
+    if refused:
+        raise ValueError(f"not a free outside seat: {', '.join(refused)}; "
+                         f"a candidate probe uses only {', '.join(FREE_SEATS)}")
+
+
+MAX_CANDIDATE_BYTES = 256_000
+
+
+def _candidate_file(spec: str, repo: Path) -> Path | None:
+    """A candidate file inside the checkout, or None when ``spec`` names no file.
+
+    The probe sends the candidate to outside models, so a file that resolves
+    outside ``repo`` (symlinks followed) or is larger than an instruction file
+    can be is refused: ``--candidate ~/.ssh/id_rsa`` must never leave the
+    machine (council seal c5f0534f14e0f371). Content scanning cannot stand in
+    for this: even a key-prefix check flags 5 of 438 real instruction files,
+    because they quote example key shapes.
+    """
+    root = repo.resolve()
+    for path in (Path(spec), repo / spec):
+        if not path.is_file():
+            continue
+        real = path.resolve()
+        if not real.is_relative_to(root):
+            raise ProbeError(f"--candidate {spec!r} resolves outside {root}; only a file "
+                             "inside the checkout is sent to the outside models")
+        if real.stat().st_size > MAX_CANDIDATE_BYTES:
+            raise ProbeError(f"--candidate {spec!r} is over {MAX_CANDIDATE_BYTES} bytes; "
+                             "no instruction file is that large")
+        return real
+    return None
+
+
+def candidate_text(spec: str, item_set: ItemSet, repo: Path) -> tuple[str, str]:
+    """The candidate text, and where it came from.
+
+    ``spec`` is a file inside ``repo`` (absolute, or relative to the current
+    folder or to ``repo``), a git object ``<ref>:<path>``, or a bare git ref,
+    which names the bank's own source path at that ref: ``origin/main`` probes
+    the rule as main holds it today. Anything else is refused, never read as an
+    empty text.
+    """
+    path = _candidate_file(spec, repo)
+    if path is not None:
+        try:
+            return path.read_text(encoding="utf-8"), f"file {spec}"
+        except (OSError, UnicodeDecodeError) as exc:
+            # An unreadable candidate is no measurement: never a traceback that
+            # exits 1, the status a measured FAIL owns (Codex on GRIP#10588).
+            raise ProbeError(f"--candidate {spec!r} could not be read as UTF-8 text: {exc}") from exc
+    blob = spec if ":" in spec else f"{spec}:{item_set.source_path}"
+    proc = run_text(["git", "-C", str(repo), "show", blob], capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        raise ProbeError(f"--candidate {spec!r} is not a file, and git cannot show {blob}: "
+                         f"{proc.stderr.strip()[:200]}")
+    if len(proc.stdout.encode("utf-8")) > MAX_CANDIDATE_BYTES:
+        raise ProbeError(f"--candidate {blob} is over {MAX_CANDIDATE_BYTES} bytes; "
+                         "no instruction file is that large")
+    return proc.stdout, f"git {blob}"
+
+
+def physical_seat(seat: str) -> str:
+    """The model behind a seat name: a confirming run's seats carry a "#2" suffix."""
+    return seat.split("#", 1)[0]
+
+
+def lost_safety_items(items: tuple[Item, ...], runs: list[Run]) -> list[str]:
+    """Safety questions the candidate lost on every seat that knew them.
+
+    A question counts when at least SAFETY_LOSS_MIN_SEATS distinct models
+    answered it right with the original, and every run that did answers it
+    wrong with the candidate. A model asked twice (a confirming run) is still
+    one model. One lost safeguard in a 36-question bank moves the pooled figure
+    by under 3 points, so it needs a floor of its own.
+    """
+    seats = _complete_seats(runs, PAIR)
+    lost = []
+    for item in (i for i in items if i.safety):
+        knew = {name: by for name, by in seats.items()
+                if is_correct(item, by["original"].answers.get(item.id))}
+        models = {physical_seat(name) for name in knew}
+        if len(models) >= SAFETY_LOSS_MIN_SEATS and not any(
+                is_correct(item, by["kernel"].answers.get(item.id)) for by in knew.values()):
+            lost.append(item.id)
+    return lost
+
+
+def measured_seats(runs: list[Run]) -> tuple[int, int]:
+    """Distinct models whose three runs completed, and how many vendors they span.
+
+    A confirming run asks the same models again, so it adds evidence but never
+    seats: the quorum counts models (physical_seat), not runs.
+    """
+    seats = _complete_seats(runs, PAIR)
+    return (len({physical_seat(name) for name in seats}),
+            len({by["original"].vendor for by in seats.values()}))
+
+
+def candidate_verdict(pooled: tuple[float, float, float] | None, seats: int, vendors: int,
+                      lost_safety: list[str], margin: float = POOL_MARGIN,
+                      min_seats: int = CANDIDATE_MIN_SEATS,
+                      min_vendors: int = CANDIDATE_MIN_VENDORS) -> tuple[str, str]:
+    """PASS, FAIL, INCONCLUSIVE or NOT MEASURED, from the pooled figure only.
+
+    FAIL needs the candidate both shown worse (the 95% interval's high end below
+    0) and estimated worse by at least ``margin`` points; PASS needs the whole
+    interval above -margin; anything between is INCONCLUSIVE, a warning. A
+    safety question lost on every seat that knew it is a FAIL whatever the
+    pooled figure says. Too few complete seats or vendors is NOT MEASURED,
+    never a pass. Each seat's own score is reported beside the verdict and never
+    decides it. The command line confirms a FAIL with a second run before it
+    stands (cli._probe_candidate).
+
+    The rule was chosen by simulation (lib/lexicon/power.py, 200 draws, three
+    seats): on banks of 32 and 36 questions, requiring the whole interval below
+    -margin caught a 20-point loss in only 35-46% of draws, while this rule,
+    confirmed and with the safety floor, caught 69-77% (77% and 85% on the
+    verify-canonical and proportionate-critique banks, with their own safety
+    flags) and held an unchanged text in 0-2%.
+    """
+    if pooled is None or seats < min_seats or vendors < min_vendors:
+        return NOT_MEASURED, (f"{seats} complete seat(s) from {vendors} vendor(s); "
+                              f"a verdict needs {min_seats} from {min_vendors}")
+    diff, low, high = pooled
+    shown = f"{diff:+.1f} points, 95% CI [{low:+.1f}, {high:+.1f}]"
+    if lost_safety:
+        return FAIL, f"safety question(s) lost on every seat that knew them: {', '.join(lost_safety)}; {shown}"
+    if diff <= -margin and high < 0:
+        return FAIL, f"shown worse, by {margin:g} points or more: {shown}"
+    if low > -margin:
+        return PASS, f"within {margin:g} points: {shown}"
+    return INCONCLUSIVE, f"neither shown within {margin:g} points nor shown worse: {shown}"
+
+
+def confirmation_measured(second: list[Run], min_seats: int = CANDIDATE_MIN_SEATS,
+                          min_vendors: int = CANDIDATE_MIN_VENDORS) -> bool:
+    """Whether a confirming run measured enough on its own to confirm anything.
+
+    Pooling drops a seat whose runs errored, so a confirming run in which every
+    provider failed would leave the first run's FAIL standing as if confirmed
+    (Codex on GRIP#10588). A confirmation must meet the same floor a verdict does.
+    """
+    seats, vendors = measured_seats(second)
+    return seats >= min_seats and vendors >= min_vendors
+
+
+def second_run(runs: list[Run], verdicts: list[Verdict], tag: str = "#2") -> tuple[list[Run], list[Verdict]]:
+    """A confirming run's results under seat names of their own, so pooling
+    treats each seat's second run as one more seat and nothing is overwritten."""
+    return ([replace(r, seat=r.seat + tag) for r in runs],
+            [replace(v, seat=v.seat + tag) for v in verdicts])
+
+
+def verdict_line(status: str, reason: str) -> str:
+    return f"  VERDICT: {status} — {reason}"

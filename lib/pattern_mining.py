@@ -89,7 +89,7 @@ def unreachable_records(memory_dir: Path, *, index_name: str = "MEMORY.md") -> l
         # Never return "nothing unreachable" for a missing index: that reports the
         # healthiest possible answer from the least possible evidence.
         raise FileNotFoundError(f"no index at {index}")
-    pointers = index_pointers(index.read_text(errors="replace"))
+    pointers = index_pointers(index.read_text(encoding="utf-8", errors="replace"))
     records = sorted(p for p in memory_dir.glob("*.md") if _is_record(p))
     return [p for p in records if normalise_stem(p.stem) not in pointers]
 
@@ -155,10 +155,15 @@ def friction_turns(rows: list[dict], *, max_chars: int = 600) -> list[dict]:
 
 
 def load_transcript(path: Path) -> list[dict]:
-    """Parse a session transcript, skipping malformed lines rather than aborting."""
+    """Parse a session transcript, skipping malformed lines rather than aborting.
+
+    A transcript is UTF-8. Read in the platform's encoding, cp1252 on Windows, the same
+    turns were found, but a curly quote, a dash or an arrow in a turn's text came out as
+    two or three wrong characters (measured: 10 of 24 candidate turns, GRIP#6821 part 18).
+    """
     rows: list[dict] = []
     try:
-        text = path.read_text(errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return rows
     for line in text.splitlines():

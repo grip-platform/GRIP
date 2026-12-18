@@ -63,11 +63,18 @@ __all__ = [
     "grip_tools",
     "SILENT_WAIT_SECONDS",
     "RELEASE_SECONDS",
+    "EXPIRY_S",
 ]
 
 # The two thresholds, both V>>'s numbers. Named, not scattered as literals.
 SILENT_WAIT_SECONDS = 5 * 60
 RELEASE_SECONDS = 20 * 60
+
+# A question still open this long after it was asked has expired (GRIP#10186,
+# rules/lifecycle-closed-or-expired.md): it stays open, but no board, alert or
+# notice counts it as current work. lib/pending_question.py applies it at every
+# read, and imports it from here so the three bounds live in one place.
+EXPIRY_S = 7 * 24 * 3600
 
 
 class Owner(Enum):
@@ -570,6 +577,8 @@ def plan(step: NextStep, *, armed: bool | None = None) -> dict:
         return {**base, "action": "wait_then_park",
                 "alert_after_s": SILENT_WAIT_SECONDS,
                 "release_after_s": RELEASE_SECONDS,
+                # Unanswered this long, it stops counting as current work (GRIP#10202).
+                "expire_after_s": EXPIRY_S,
                 "parked_by": "answer_watcher",
                 "on_release": "the answer watcher parks it and sends at most one "
                               "notice; nothing is decided by the wait"}

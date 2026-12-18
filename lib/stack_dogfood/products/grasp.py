@@ -1,24 +1,41 @@
 """GRASP product adapter.
 
 GRASP ships the ``grasp-mcp`` MCP server. Installing GRASP into a harness means
-registering that server with the harness: an ``mcp add`` CLI for the seven CLI
-harnesses, a plugin for Claude Code, and a JSON config entry for Cursor and the
+registering that server with the harness: an ``mcp add`` CLI for six CLI
+harnesses, an entry in OpenCode's config file (its CLI cannot add a local
+command), a plugin for Claude Code, and a JSON config entry for Cursor and the
 Claude desktop app.
 """
 from __future__ import annotations
 
+import os
+import re
 import shutil
 
-from ..installers import Target, cli_target, json_target
+from ..installers import Target, cli_target, json_target, listed_json_target
 from ..model import Check
-from ..run import run
+from ..run import Result, run
 
 NAME = "grasp"
 _SERVER = "grasp-mcp"  # the GRASP MCP server binary
 
+# OpenCode's schema prefers a local server under mcp.servers.<name> and marks the
+# older mcp.<name> form deprecated. On 2026-12-03 OpenCode 1.19.6, the newest
+# release, listed grasp as connected from each form, each in its own config folder
+# (XDG_CONFIG_HOME), while an empty control listed no server. So 1.19.6 and later
+# get the preferred form, and an older OpenCode the form it is known to read.
+_OPENCODE_SERVERS_FROM = (1, 19, 6)
 
-def _mcp(harness, list_argv, add_argv, add_input="", disabled_token="",
-         config_path="", config_keys=()) -> Target:
+
+def _opencode_config() -> str:
+    """The config file OpenCode reads: $XDG_CONFIG_HOME/opencode/opencode.json,
+    else ~/.config/opencode/opencode.json, as bin/grip-opencode resolves it.
+    A fixed ~/.config path wrote a file that OpenCode ignores whenever
+    XDG_CONFIG_HOME is set (found by Codex on GRIP#10354)."""
+    return f"{os.environ.get('XDG_CONFIG_HOME') or '~/.config'}/opencode/opencode.json"
+
+
+def _mcp(harness, list_argv, add_argv, add_input="", disabled_token="") -> Target:
     return cli_target(
         harness,
         list_argv=list_argv,
@@ -26,9 +43,26 @@ def _mcp(harness, list_argv, add_argv, add_input="", disabled_token="",
         add_argv=add_argv,
         add_input=add_input,
         disabled_token=disabled_token,
-        config_path=config_path,
-        config_keys=config_keys,
     )
+
+
+def _opencode_entry(abs_server: str):
+    """The entry for the OpenCode installed when the install runs: the dotted
+    key and value to write, or a failed Result when its version cannot be read,
+    so nothing is written on a guess."""
+
+    def entry():
+        res = run(["opencode", "--version"], timeout=20)
+        found = re.search(r"(\d+)\.(\d+)\.(\d+)", res.out) if res.ok else None
+        if found is None:
+            why = (res.err or res.out).strip()[:80] or "no output"
+            return Result(res.argv, res.code or 1, "",
+                          f"could not read the OpenCode version ({why}); nothing was written")
+        if tuple(int(part) for part in found.groups()) >= _OPENCODE_SERVERS_FROM:
+            return "mcp.servers.grasp", {"type": "local", "command": [abs_server]}
+        return "mcp.grasp", {"type": "local", "command": [abs_server], "enabled": True}
+
+    return entry
 
 
 def targets() -> list[Target]:
@@ -39,11 +73,15 @@ def targets() -> list[Target]:
         # gemini rejects the -- separator, and its default scope is the project
         _mcp("gemini", ["gemini", "mcp", "list"],
              ["gemini", "mcp", "add", "--scope", "user", "grasp", _SERVER]),
-        # opencode has listed no servers while its config named grasp (GRIP#9514)
-        _mcp("opencode", ["opencode", "mcp", "list"],
-             ["opencode", "mcp", "add", "--global", "grasp", "--", _SERVER],
-             config_path="~/.config/opencode/opencode.json",
-             config_keys=("mcp.grasp", "mcp.servers.grasp")),
+        # opencode 1.19's `mcp add` takes a name and a URL and no command: given
+        # one, it printed its help and registered nothing (GRIP#10311). So grasp
+        # goes into its config file, and its listing still decides whether grasp
+        # is installed. It has listed no servers while its config named grasp,
+        # which reads UNKNOWN, never MISSING (GRIP#9514).
+        listed_json_target("opencode", list_argv=["opencode", "mcp", "list"],
+                           present_token="grasp", config_path=_opencode_config(),
+                           config_keys=("mcp.grasp", "mcp.servers.grasp"),
+                           entry=_opencode_entry(abs_server)),
         # hermes connects, then asks "Enable all N tools? [Y/n/select]". When the
         # connection fails it asks "Save config anyway?" instead, and a yes saves
         # the server disabled, so a listed row that says disabled is not installed.

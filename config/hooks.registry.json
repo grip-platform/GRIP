@@ -9,8 +9,8 @@
     "baseline_counts": {
       "production": {
         "events": 19,
-        "groups": 120,
-        "handlers": 149
+        "groups": 121,
+        "handlers": 150
       },
       "install": {
         "events": 13,
@@ -1198,10 +1198,11 @@
       "owner": "GRIP",
       "classification": "hard",
       "failure_mode": "closed",
-      "purpose": "Capability lock for the REA reverse-engineering MCP server attached via .mcp.json: denies mcp__rea__* runtime tools (capture_*, observe_*, extract_*) unless GRIP_REA_ALLOW_RUNTIME=1, denies unclassified tools, passes the 127 inspection tools.",
+      "purpose": "Capability lock for the REA reverse-engineering MCP server attached opt-in per launch: passes the 149 read-class tools, asks before mcp__rea__* runtime tools in confirmed interactive modes, allows them with GRIP_REA_ALLOW_RUNTIME=1, denies them in bypassPermissions, and denies unclassified tools and unreadable payloads. Audits decisions without claiming operator approval.",
       "verification": [
         "tests/test_hooks_registry.py",
-        "tests/test_rea_tool_policy_gate.py"
+        "tests/test_rea_tool_policy_gate.py",
+        "tests/test_rea_sandbox.py"
       ],
       "status": "legacy-adapter",
       "legacy_hal_dispatch": false,
@@ -1752,6 +1753,20 @@
       "verification": [
         "tests/test_hooks_registry.py",
         "tests/test_plan_archive.py"
+      ],
+      "status": "legacy-adapter",
+      "legacy_hal_dispatch": false,
+      "legacy_classification_detail": {}
+    },
+    "policy.side-note-hook-py": {
+      "identity": "side-note-hook.py",
+      "owner": "GRIP",
+      "classification": "advisory",
+      "failure_mode": "open",
+      "purpose": "UserPromptSubmit advisory. Fires only when a line of the prompt opens with the exact side-agent prefix line ('Here is a note offered by a side agent:') and a note follows it. Runs lib/side_note.check (fixed read-only probes; never a command the note quotes) inside an 8-second total cap, adds the claims with their probe evidence as fenced untrusted data, and tells the session to run /side-note. Fails open with no output; never blocks a prompt.",
+      "verification": [
+        "tests/test_hooks_registry.py",
+        "tests/test_side_note_hook.py"
       ],
       "status": "legacy-adapter",
       "legacy_hal_dispatch": false,
@@ -3980,7 +3995,7 @@
               },
               "disposition": "legacy-adapter",
               "required": {
-                "description": "Denies a REA runtime or unknown tool call; the fail-closed capability lock (rules/untrusted-content-capability-lock.md)"
+                "description": "Asks before a REA runtime call in a confirmed interactive mode, allows a trusted launch, and denies runtime calls without a confirmed prompt, unknown tools and unreadable payloads; the fail-closed capability lock (rules/untrusted-content-capability-lock.md)"
               },
               "hook": {
                 "command": "bash \"${CLAUDE_DIR:-$HOME/.claude}/lib/grip-python.sh\" \"${CLAUDE_DIR:-$HOME/.claude}/hooks/rea-tool-policy-gate.py\"",
@@ -5883,6 +5898,33 @@
                 "command": "bash \"${CLAUDE_DIR:-$HOME/.claude}/lib/grip-python.sh\" \"${CLAUDE_DIR:-$HOME/.claude}/hooks/full-prose-marker-hook.py\"",
                 "statusMessage": "Full-prose marker",
                 "timeout": 5,
+                "type": "command"
+              }
+            }
+          ]
+        },
+        {
+          "id": "group.userpromptsubmit.1ebe5de39ce1c645",
+          "group": {},
+          "profile_order": {
+            "production": 8
+          },
+          "bindings": [
+            {
+              "id": "binding.userpromptsubmit.a9088015fa4b1b60",
+              "policy_id": "policy.side-note-hook-py",
+              "profiles": [
+                "production"
+              ],
+              "profile_order": {
+                "production": 0
+              },
+              "disposition": "legacy-adapter",
+              "required": {},
+              "hook": {
+                "command": "bash \"${CLAUDE_DIR:-$HOME/.claude}/lib/grip-python.sh\" \"${CLAUDE_DIR:-$HOME/.claude}/hooks/side-note-hook.py\"",
+                "statusMessage": "Side-agent note check",
+                "timeout": 10,
                 "type": "command"
               }
             }

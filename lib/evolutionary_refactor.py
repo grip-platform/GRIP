@@ -55,8 +55,7 @@ PROTECTED = {
         "code-mode", "flow-mode", "pair-mode",
     },
     "agent": {
-        "broly", "context-refresh", "dependency-guardian",
-        "pair-worker", "pr-workflow",
+        "broly", "context-refresh", "pair-worker",
     },
     "mode": {
         "code-mode", "pair-mode", "flow-mode",

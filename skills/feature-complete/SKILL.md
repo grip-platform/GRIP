@@ -1,7 +1,6 @@
 ---
 name: feature-complete
 description: Enhanced feature development combining Anthropic's feature-dev plugin (7-phase workflow, multi-agent exploration) with GRIP design principles (SOLID, GRASP, DRY, KISS, YAGNI, YSH) and efficiency rules (file read optimization, mental model caching).
-effort: high
 triggers:
   - /feature-complete
   - build feature

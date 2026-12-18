@@ -161,6 +161,7 @@ DISPLAY_RULES: list[tuple[str, str]] = [
     # "gpt-6-astra" only if that literal substring occurred in "gpt-6.2-astra",
     # which it does not (the dot breaks it) -- these rows exist so the switcher
     # does not title-case them to "Gpt 6.2 Astra" instead.
+    (r"gpt-6\.3-astra",                 "GPT-6.3 Astra"),
     (r"gpt-6\.2-astra",                 "GPT-6.2 Astra"),
     (r"gpt-6\.2-sol",                   "GPT-6.2 Sol"),
     (r"gpt-6-astra",                   "GPT-6 Astra"),
@@ -186,9 +187,14 @@ DISPLAY_RULES: list[tuple[str, str]] = [
     # DeepSeek — deepseek-chat / deepseek-reasoner / deepseek-v3.2 retired
     # 2026-08-30; only the v4 lineup remains.
     (r"deepseek-v4",                   "DeepSeek V4"),
+    # OpenRouter routes with names the generic family rules would erase.
+    (r"minimax-m4",                    "MiniMax M4"),
+    (r"ergo-1\.0",                     "Amazon Ergo 1.0"),
+    (r"qwen4-35b-a3b",                 "Qwen4 35B A3B"),
     # Qwen
     (r"qwen4-max",                     "Qwen4 Max"),
     (r"qwen3\.8-flash",                "Qwen 3.8 Flash"),
+    (r"qwen3\.5-4b-uncensored-hauhaucs-aggressive", "Qwen 3.5 4B Uncensored"),
     (r"qwen3\.6",                      "Qwen 3.6"),
     (r"qwen3\.5-flash",                "Qwen Flash"),
     (r"qwen3\.5-plus",                 "Qwen Plus"),

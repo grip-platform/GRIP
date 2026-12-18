@@ -2,7 +2,6 @@
 name: reviewing-contributions
 description: Automated contribution review system that evaluates PRs against GRIP design principles. Use when PR opened, /review-pr invoked, or contribution review needed.
 status: Active
-effort: medium
 version: 2.0.0
 created: 2026-01-02
 triggers:

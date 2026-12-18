@@ -320,16 +320,16 @@ def _claude_p_call(model: str, prompt: str, system: str) -> dict:
 
 
 def _text_only_flags() -> tuple:
-    """The flags that leave a ``claude -p`` advisor no tool, in every invocation
-    shape; when they cannot be loaded it raises OSError and nothing is sent."""
+    """The flags that leave a ``claude -p`` advisor no tool and set its effort level, in
+    every invocation shape; when they cannot be loaded it raises OSError and nothing is sent."""
     try:
-        from claude_text_only import TEXT_ONLY_FLAGS
+        from claude_text_only import SEAT_EFFORT_FLAGS, TEXT_ONLY_FLAGS
     except ImportError:
         try:
-            from lib.claude_text_only import TEXT_ONLY_FLAGS
+            from lib.claude_text_only import SEAT_EFFORT_FLAGS, TEXT_ONLY_FLAGS
         except ImportError as exc:  # no lock, no call: an unlocked seat could act
             raise OSError("the text-only lock is unavailable, so nothing was sent") from exc
-    return TEXT_ONLY_FLAGS
+    return SEAT_EFFORT_FLAGS + TEXT_ONLY_FLAGS
 
 
 def _shield(value, to=None):
@@ -375,31 +375,57 @@ def _provider_key_lookup():
     return provider_key
 
 
+#: The output cap every chat-transport call sends; /connect prices a call by it.
+CHAT_MAX_TOKENS = 4000
+
+
+def _note_usage(usage) -> None:
+    """Note one chat response's token usage on this thread for /connect's cost brake
+    (lib/call_usage.py), or None when the bill is unknown. grok-4.6 rides this transport in a
+    team run, and until 2026-12-15 its reservation never settled because nothing was noted."""
+    try:
+        from lib import call_usage
+    except ImportError:  # run with lib/ on sys.path and not the repo root
+        import call_usage  # type: ignore[no-redef]
+    call_usage.add(usage)
+
+
+def _error_body(exc: Exception) -> str:
+    """The first 120 characters of an HTTP error's body, or "" when there is none to read."""
+    if not isinstance(exc, urllib.error.HTTPError):
+        return ""
+    try:
+        return exc.read().decode(errors="replace")[:120]
+    except Exception:  # noqa: BLE001 -- the status line already says what failed
+        return ""
+
+
 def _chat_call(name: str, messages: list[dict]) -> dict:
     """One chat-transport advisor call against its OpenAI-compatible endpoint.
 
     The messages pass the redaction shield inside the try, so a failed scrub is
-    reported like any other failed call and nothing is sent."""
+    reported like any other failed call and nothing is sent. Every failure, a reply
+    that is not JSON included, comes back as a failed call with an unknown bill, so
+    one advisor that fails never ends a roundtable, as one speaker never ends a council."""
     provider_key = _provider_key_lookup()
 
     url, model, service = _ADVISOR_ENDPOINTS[name]
     try:
-        body = {"model": model, "messages": messages, "max_tokens": 4000, "temperature": 0.4}
+        body = {"model": model, "messages": messages, "max_tokens": CHAT_MAX_TOKENS, "temperature": 0.4}
         req = urllib.request.Request(
             url, data=json.dumps(_shield(body, to=url)).encode(),
             headers={"Authorization": f"Bearer {provider_key(service)}",
                      "Content-Type": "application/json", "User-Agent": "grip-roundtable/1.0"})
         with urllib.request.urlopen(req, timeout=90) as resp:
             data = json.load(resp)
+        _note_usage(data.get("usage") if isinstance(data, dict) else None)
         choices = data.get("choices") or []
         text = (choices[0].get("message", {}) or {}).get("content", "") if choices else ""
         return {"ok": bool(text), "model": model, "text": text.strip()}
-    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
-        detail = ""
-        if isinstance(exc, urllib.error.HTTPError):
-            detail = exc.read().decode(errors="replace")[:120]
+    except Exception as exc:  # noqa: BLE001 -- a roundtable survives a dead advisor
+        _note_usage(None)  # a timeout or an unreadable reply may still bill: the brake keeps the worst case
         return {"ok": False, "model": model,
-                "text": f"{type(exc).__name__}: {exc} {detail}".strip()}
+                "text": f"{type(exc).__name__}: {exc} {_error_body(exc)}".strip()}
 
 
 def _live_advisor_call(advisor: dict, prompt: str, t0: float) -> dict:

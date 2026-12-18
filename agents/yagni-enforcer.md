@@ -2,7 +2,8 @@
 name: yagni-enforcer
 description: Prevents over-engineering by challenging speculative features and premature abstractions
 model: opus
-effort: low
+effort: high
+effort_reason: "Judges plans. It missed nothing at any level tested on 2026-12-14, but that test was too easy to clear low."
 tier: 2
 tools:
   - Read
@@ -185,7 +186,6 @@ Allow premature work if:
 ## Integration Points
 
 - Implements yagni-principle skill from ~/.claude/skills/
-- Coordinates with Efficiency Auditor (prevents "premature feature building" violations)
 - Works with Direct Implementation Agent (prefer direct solutions)
 - Respects programming-principles skill (balanced approach)
 

@@ -60,7 +60,7 @@ def _session_count() -> str:
             return "?"
         r = subprocess.run(
             [str(mesh), "list"], timeout=2,
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
         )
         if r.returncode == 0 and r.stdout:
             return str(max(1, len([ln for ln in r.stdout.splitlines() if ln.strip()])))

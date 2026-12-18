@@ -3,6 +3,7 @@ name: efficiency-meta-agent
 description: Runs one fleet-watch tick and reports what is stuck or burning tokens, by session id and pid, and never stops anything
 model: haiku
 effort: low
+effort_reason: "One tested script does the work, so the level changes little."
 tools: [Bash, Read, Grep]
 skills: [efficiency, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["/efficiency-meta-agent", "fleet stuck", "burning tokens", "watch the fleet", "is anything stuck"]

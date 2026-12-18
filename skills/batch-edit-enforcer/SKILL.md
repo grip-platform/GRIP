@@ -2,7 +2,6 @@
 name: batch-edit-enforcer
 description: Enforces batch MultiEdit operations instead of multiple individual Edit calls
 status: Active
-effort: low
 auto_generated: true
 generation_date: 2025-12-08T23:26:00Z
 source_pattern: individual-edits

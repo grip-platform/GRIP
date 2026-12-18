@@ -26,7 +26,6 @@ Requires: valid secret key + legal consent acknowledgment
 import hmac
 import json
 import os
-import tempfile
 from pathlib import Path
 
 
@@ -99,16 +98,25 @@ def _load_autonomous_state() -> dict:
 def _save_autonomous_state(state: dict):
     """Atomic write to autonomous state file (chmod 600).
 
-    Uses tempfile + rename pattern for crash safety.
+    The shared writer in lib/atomic_write.py does the write: a temp file in
+    the same folder, then a replace. A replace also works on Windows, where a
+    rename onto a file that exists is refused. A save that fails leaves the
+    old state in place and no temp copy of it. That matters, because the
+    state holds the secret.
+
+    Raises OSError when the save fails, also when the shared writer is not in
+    reach. If only the mode call fails, the new state is already in place.
     """
-    dir_path = AUTONOMOUS_STATE_FILE.parent
-    dir_path.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode='w', dir=str(dir_path), suffix='.tmp', delete=False
-    ) as tmp:
-        json.dump(state, tmp, indent=2)
-        tmp_path = Path(tmp.name)
-    tmp_path.rename(AUTONOMOUS_STATE_FILE)
+    # A late import by both roots, as for the yolo marker below: a program in
+    # production has lib/ on its path, and a test has the root of the tree.
+    try:
+        from atomic_write import atomic_write
+    except ImportError:
+        try:
+            from lib.atomic_write import atomic_write  # type: ignore[no-redef]
+        except ImportError as error:
+            raise OSError("the shared writer lib/atomic_write.py is not in reach") from error
+    atomic_write(AUTONOMOUS_STATE_FILE, json.dumps(state, indent=2))
     os.chmod(str(AUTONOMOUS_STATE_FILE), 0o600)
 
 

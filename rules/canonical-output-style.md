@@ -425,7 +425,11 @@ The recap says which, in the sentence above the line:
    A bootstrap PR is the agent's own PR too, and AGORA can pass it.
    It stays `(yours)` all the same, because no gate ratifies its own widening.
    An authority step has four shapes:
-   - A bootstrap-excepted PR (`rules/exogenous-anchor-law.md`, "Bootstrap exception").
+   - A bootstrap PR, one whose effect creates or widens the merge authority (`rules/exogenous-anchor-law.md`, "Bootstrap exception").
+     A file on the `is_bootstrap_excepted` list does not make a PR one.
+     GRIP's own mergers and the council's fast path read that list, so none of them merges or passes a listed PR unattended.
+     A listed PR is the agent's to merge with one command when it meets the AGORA-green merge terms.
+     It must also leave merge decisions and the agent's own autonomy unchanged (V>> 2026-12-02, GRIP#10247).
    - A PR that `bin/grip-pr-monitor` holds because it touches the merge machinery (`MERGE_MACHINERY_RE`) and whose effect changes merge decisions, such as GRIP#5474.
      The monitor's own hold message says "a session if merge decisions are unchanged, V>> if they change".
    - A switch the code reserves for him, such as `bin/grip-next-step arm`.

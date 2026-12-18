@@ -2,7 +2,6 @@
 name: business-mode
 description: Routes founder decisions through strategy, team, and financial frameworks with reversibility gates. Use when /mode business is active and business decisions arise.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode business

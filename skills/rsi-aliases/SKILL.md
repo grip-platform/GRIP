@@ -2,7 +2,6 @@
 name: rsi-aliases
 description: Alias commands for RSI session launch and autonomous convergence.
 status: Active
-effort: high
 version: 2.0.0
 triggers:
   - "/rsi"

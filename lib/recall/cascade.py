@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from lib import context_fold_cache
-from lib.claude_dir import get_claude_dir
+from lib.claude_dir import get_claude_dir, install_dir
 from lib.recall import corpus, index, links, rulings, snapshot
 from lib.recall.normalise import normalise
 
@@ -31,6 +31,7 @@ class _State:
     moat_store: Path
     snap: snapshot.Snapshot | None = None
     fresh: bool = False
+    searchable: bool = False
     key_absent: bool = False
     degraded: bool = False
     reason: str | None = None
@@ -80,15 +81,29 @@ def _indexed_state(db_path):
         return None, {}
 
 
+def _resync(state, signature, coverage):
+    """Rebuild the corpus; on an unwritable state folder, keep its last build instead.
+
+    A sandboxed worktree can share ~/.claude's roots read-only, so refresh() raises
+    the first time a drifted source needs writing back. An existing corpus.db is
+    still searchable for L2-L4, so this falls back to it rather than discarding
+    every hit; _prepare still marks the answer degraded, honestly, either way."""
+    try:
+        corpus.refresh(state.db_path, state.roots)
+    except (OSError, sqlite3.Error):
+        return signature, coverage
+    return corpus.indexed_state(state.db_path)
+
+
 def _prepare(state):
     state.snap = snapshot.take(state.roots, moat_meta=state.moat_store / "meta.json",
-                               idr_path=get_claude_dir() / "state" / "precog" / "idr.jsonl")
+                               idr_path=install_dir(get_claude_dir()) / "state" / "precog" / "idr.jsonl")
     signature, coverage = _indexed_state(state.db_path)
     # A manifest also catches deletions and edits below another store's max epoch.
     if signature != corpus.digest(state.snap.stores):
-        corpus.refresh(state.db_path, state.roots)
-        signature, coverage = corpus.indexed_state(state.db_path)
+        signature, coverage = _resync(state, signature, coverage)
     state.fresh = signature == corpus.digest(state.snap.stores)
+    state.searchable = signature is not None
     state.coverage.update(coverage)
     if not state.fresh:
         _failed(state, "corpus", "corpus_refresh_failed")
@@ -185,7 +200,7 @@ def _store_coverage(state, kind):
 def _l2(state):
     for kind in corpus.STORES:
         _store_coverage(state, kind)
-    if state.key is not None and state.fresh:
+    if state.key is not None and state.searchable:
         state.key_absent = not corpus.has_key(state.db_path, state.key)
 
 
@@ -194,7 +209,7 @@ def _found(hit, layer):
 
 
 def _l3(state):
-    if not state.fresh:
+    if not state.searchable:
         return
     # Collect disagreements before applying the final active-hit limit.
     limit = sum(state.coverage[kind]["count"] for kind in corpus.STORES)
@@ -204,7 +219,7 @@ def _l3(state):
 
 
 def _l4(state):
-    if not state.fresh:
+    if not state.searchable:
         _skip(state, "links", "corpus not fresh")
         return
     edges, docs = corpus.graph(state.db_path)

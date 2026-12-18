@@ -12,6 +12,17 @@
   "ietf": {
     "extra_terms": ["a-surname"]
   },
+  "ietf_lists": {
+    "emphasis": [
+      {"label": "Work with Jane Example", "all": ["ACME", "widgets"]},
+      {"label": "Work with Jane Example", "sender": "Jane Example", "all": ["ACME"]}
+    ]
+  },
+  "issue_watch": {
+    "issues": [
+      {"repo": "acme/widgets", "number": 7, "label": "Work with Jane Example"}
+    ]
+  },
   "mentions": {
     "alerts_rss": ["https://www.google.com/alerts/feeds/00000000000000000000/11111111111111111111"],
     "extra_terms": ["\"A Person's Name\"", "draft-a-surname"]

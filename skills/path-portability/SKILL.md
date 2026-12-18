@@ -2,7 +2,6 @@
 name: path-portability
 description: Prevent hardcoded absolute paths in code for cross-environment compatibility
 status: Active
-effort: low
 auto_generated: true
 generation_date: 2026-02-14T17:19:29Z
 source_pattern: hardcoded-path-introduced

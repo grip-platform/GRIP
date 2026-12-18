@@ -1,7 +1,6 @@
 ---
 name: testing-qa-lifecycle
 description: Full QA lifecycle with structured test plans, human-in-the-loop gates, Devil's Advocate framework, and knowledge work testing. Core skill for testing mode.
-effort: high
 status: Active
 version: 1.0.0
 triggers:

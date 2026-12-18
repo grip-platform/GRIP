@@ -21,7 +21,7 @@ One command to save all GRIP memory infrastructure mid-session.
 | 1 | Insights | Flush accumulated insight stack | `learning/converge-metrics.jsonl` |
 | 2 | DNA | Genome sync, time-decay, KONO attestation | `cache/genome.json` |
 | 3 | Instance | Session serialization with achievement | `projects/*/grip/index.json` |
-| 4 | Memory | Inject the compact brief into the memory index | `projects/*/memory/MEMORY.md` |
+| 4 | Memory | Inject the compact brief into the memory index, and archive the pointers it has no room for when it is full | `projects/*/memory/MEMORY.md` |
 
 **`/save` does NOT write `rules/session-context.md`** (corrected 2026-09-11; this row
 claimed it did). `grip_save.py:612` runs `unified_memory_brief.py --inject-memory

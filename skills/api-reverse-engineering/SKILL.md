@@ -2,7 +2,6 @@
 name: api-reverse-engineering
 description: Systematically reverse engineer authenticated web APIs from browser DevTools captures. Use when user provides network request details or invokes /reverse-api. Legal when using own credentials.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /reverse-api

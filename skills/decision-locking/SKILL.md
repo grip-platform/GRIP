@@ -2,7 +2,6 @@
 name: decision-locking
 description: Finalise and document strategic decisions to prevent drift. Use after red-team exercises, gap analysis, or when team reaches consensus.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /decision-lock

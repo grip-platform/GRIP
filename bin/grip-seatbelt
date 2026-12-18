@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""grip-seatbelt -- check a GRIP web app's own build in a sandboxed browser, and report.
+
+It builds the app inside its own sandbox (the app may be a stranger's code), serves
+the built files itself on 127.0.0.1:7328 so no app code runs while it is checked (never
+port 3000, grip-web's live dev server), runs getseatbelt 0.0.1 against it inside a
+second sandbox, and prints the verdict. ADVISORY: nothing here holds or allows a
+merge. The conditions it enforces, and why, are in lib/seatbelt_shim.py and
+skills/seatbelt/SKILL.md.
+
+Usage:
+    grip-seatbelt install [--home DIR] [--with-browser]
+    grip-seatbelt run --app DIR [--home DIR] [--port N] [--flows DIR]
+                      [--headed] [--no-build] [--json]
+
+The home folder holds the install and every run. It defaults to $GRIP_SEATBELT_HOME,
+else $XDG_DATA_HOME/grip-seatbelt, else ~/.local/share/grip-seatbelt.
+macOS only: with no sandbox-exec the shim does not run seatbelt at all.
+
+Exit codes for run. Read these, not seatbelt's own, which is 0 for MERGE WITH CAUTION:
+    0  MERGE
+    1  DO NOT MERGE
+    2  setup error -- nothing was judged
+    3  MERGE WITH CAUTION
+    4  INCONCLUSIVE -- a crash, a timeout, missing or extra flows, or nothing passed
+  130  interrupted -- the build, the file server and seatbelt were all stopped
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parent.parent
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
+import seatbelt_shim as sb  # noqa: E402
+
+LOCK_DIR = _ROOT / "config" / "seatbelt"
+SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
+BUILD_TIMEOUT_S = 600
+CPU_LIMIT_S = 600  # CPU seconds for each process seatbelt starts, its browser included
+MAX_RUN_JSON_BYTES = 50 * 1024 * 1024
+STOP_WAIT_S = 5  # seconds for a process group to exit after each signal
+_INSTALL_ENV_KEYS = ("PATH", "HOME", "TERM", "LANG", "TMPDIR")
+
+
+def default_home() -> Path:
+    for variable, leaf in (("GRIP_SEATBELT_HOME", ""), ("XDG_DATA_HOME", "grip-seatbelt")):
+        value = os.environ.get(variable, "").strip()
+        if value:
+            return Path(value).expanduser() / leaf
+    return Path.home() / ".local" / "share" / "grip-seatbelt"
+
+
+def browsers_dir() -> Path:
+    value = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+    return Path(value).expanduser() if value else Path.home() / "Library" / "Caches" / "ms-playwright"
+
+
+def require_sandbox() -> Path:
+    if sys.platform != "darwin" or not SANDBOX_EXEC.is_file():
+        raise sb.ShimError("no sandbox-exec here (macOS only): the shim never runs seatbelt unsandboxed")
+    return SANDBOX_EXEC
+
+
+def node_root() -> Path:
+    node = shutil.which("node")
+    if not node:
+        raise sb.ShimError("node is not on PATH")
+    return Path(node).resolve().parent.parent
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def run_checked(argv: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> None:
+    """Run a build or install step in its own process group, stopped whole on a timeout
+    or an interruption. Its output goes to stderr, so stdout stays the report."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=sys.stderr, start_new_session=True)
+    try:
+        code = proc.wait(timeout=BUILD_TIMEOUT_S)
+    except BaseException:
+        stop_group(proc)
+        raise
+    if code != 0:
+        raise sb.ShimError(f"{' '.join(argv[:3])} failed with exit {code}")
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_for_group(proc: subprocess.Popen, pgid: int, wait_s: float) -> bool:
+    """True once no process is left in the group. Reaps the leader as it goes."""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        proc.poll()
+        if not _group_alive(pgid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """Stop every process in the group this shim started, and nothing else. Never raises.
+
+    The leader started a new session, so its pid is the group id. A leader that has
+    already exited can leave children behind, so the group is checked, not the leader.
+    """
+    pgid = proc.pid
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _group_alive(pgid):
+            break
+        try:
+            os.killpg(pgid, sig)
+        except ProcessLookupError:
+            break
+        if _wait_for_group(proc, pgid, STOP_WAIT_S):
+            break
+    proc.poll()
+
+
+def private_dir(path: Path) -> Path:
+    """Create the folder if needed and make it readable by its owner only."""
+    path.mkdir(parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def limited(argv: list[str]) -> list[str]:
+    """Wrap a command so its CPU time is capped. A shell sets the limit and execs the
+    command, because preexec_fn is unsafe while the file server's thread runs."""
+    return ["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(CPU_LIMIT_S), *argv]
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    home = private_dir(args.home.expanduser().resolve())
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(LOCK_DIR / name, home / name)
+    # npm ci checks every package against the locked sha512; no install script runs.
+    run_checked(["npm", "ci", "--ignore-scripts", "--no-fund", "--no-audit"], cwd=home)
+    sb.verify_install(home)
+    if args.with_browser:
+        env = {key: os.environ[key] for key in _INSTALL_ENV_KEYS if key in os.environ}
+        env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_dir())
+        run_checked([str(home / "node_modules" / ".bin" / "playwright"), "install", "chromium"], cwd=home, env=env)
+    print(f"getseatbelt {sb.PINNED_VERSION} installed in {home}; dist/cli.js matches the reviewed hash.")
+    return 0
+
+
+@dataclass(frozen=True)
+class RunPlan:
+    home: Path
+    app: Path
+    node: Path
+    seatbelt: Path
+    sandbox: Path
+    browsers: Path
+    port: int
+    headed: bool
+
+
+def preflight(args: argparse.Namespace) -> RunPlan:
+    """Every refusal happens here, before anything is built, served or run."""
+    home = args.home.expanduser().resolve()
+    sandbox = require_sandbox()
+    seatbelt = sb.verify_install(home)
+    if sb.auth_state_present(home):
+        raise sb.ShimError(f"a Seatbelt login token is in {home / '.home'}: the shim runs without an account")
+    browsers = browsers_dir().resolve()
+    if not sb.browser_ready(browsers, headed=args.headed):
+        raise sb.ShimError(f"Chromium {sb.PINNED_CHROMIUM_REVISION} is not in {browsers}: run grip-seatbelt install --with-browser")
+    sb.base_url_for(args.port)
+    if port_in_use(args.port):
+        raise sb.ShimError(f"something already listens on 127.0.0.1:{args.port}: stop it, or pass --port")
+    app = args.app.expanduser().resolve()
+    sb.check_app(app)
+    if not args.no_build and not (app / "node_modules").is_dir():
+        raise sb.ShimError(f"{app} has no node_modules: run npm ci there first")
+    node = sb.check_readable(node_root(), Path.home().resolve())
+    sb.check_readable(browsers, Path.home().resolve())
+    return RunPlan(home, app, node, seatbelt, sandbox, browsers, args.port, args.headed)
+
+
+def flow_texts(flows: Path | None) -> dict[str, str]:
+    if flows is None:
+        return {"homepage-smoke.yaml": sb.HOMEPAGE_FLOW}
+    files = sorted([*flows.glob("*.yaml"), *flows.glob("*.yml")])
+    if len(files) > sb.MAX_FLOWS:
+        raise sb.ShimError(f"stage 1-{sb.MAX_FLOWS} flows, not {len(files)}")
+    for path in files:
+        if path.stat().st_size > sb.MAX_FLOW_BYTES:
+            raise sb.ShimError(f"{path.name} is larger than {sb.MAX_FLOW_BYTES} bytes")
+    try:
+        return {path.name: path.read_text(encoding="utf-8") for path in files}
+    except UnicodeDecodeError as exc:
+        raise sb.ShimError(f"a flow file is not UTF-8 text: {exc.reason}") from exc
+
+
+def stage_run(plan: RunPlan, flows: Path | None) -> tuple[Path, frozenset[str]]:
+    texts = flow_texts(flows)
+    expected = sb.check_flows(list(texts.values()))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_dir = plan.home / "runs" / f"{stamp}-{os.getpid()}"
+    (run_dir / "qa-flows").mkdir(parents=True)
+    for name, text in texts.items():
+        (run_dir / "qa-flows" / name).write_text(text, encoding="utf-8")
+    config = sb.render_config(sb.base_url_for(plan.port), plan.app.name, headed=plan.headed)
+    (run_dir / "seatbelt.config.yaml").write_text(config, encoding="utf-8")
+    profile = sb.sandbox_profile(
+        user_home=Path.home().resolve(), seatbelt_home=plan.home,
+        readable=(plan.browsers, plan.node), port=plan.port,
+    )
+    (run_dir / "sandbox.sb").write_text(profile, encoding="utf-8")
+    private_dir(plan.home)
+    for leaf in (".home", ".tmp"):
+        (plan.home / leaf).mkdir(exist_ok=True)
+    return run_dir, expected
+
+
+def build_app(plan: RunPlan, run_dir: Path) -> None:
+    """Run the app's build script inside its own sandbox: no network, writes only to the
+    build output and Vite's caches, and no secret in its environment."""
+    build_home = plan.home / ".build-home"
+    (build_home / "tmp").mkdir(parents=True, exist_ok=True)
+    profile = sb.build_profile(
+        user_home=Path.home().resolve(), app=plan.app, build_home=build_home, readable=(plan.node,),
+    )
+    (run_dir / "build.sb").write_text(profile, encoding="utf-8")
+    env = sb.build_env(os.environ, build_home=build_home, node_dir=str(plan.node / "bin"))
+    run_checked(build_command(plan, run_dir), cwd=plan.app, env=env)
+
+
+def build_command(plan: RunPlan, run_dir: Path) -> list[str]:
+    """The build, under its sandbox and the same CPU cap as the seatbelt run."""
+    return limited([str(plan.sandbox), "-f", str(run_dir / "build.sb"), "npm", "run", "build"])
+
+
+class AppFiles(http.server.SimpleHTTPRequestHandler):
+    """Serves the app's built files, and index.html for a route with no file of its own.
+
+    A path that resolves outside the build folder, through a link the build left
+    behind, is refused: the build may be a stranger's code.
+    """
+
+    def send_head(self):
+        root = Path(self.directory).resolve()
+        target = Path(self.translate_path(self.path))
+        if not target.exists() and not Path(urlsplit(self.path).path).suffix:
+            self.path, target = "/index.html", root / "index.html"
+        if not target.resolve().is_relative_to(root):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def log_message(self, format, *args):  # noqa: A002 - the base class names it format
+        return None
+
+
+def serve_build(dist: Path, port: int) -> http.server.ThreadingHTTPServer:
+    """Serve the built files from this process on 127.0.0.1: no app code runs."""
+    if not (dist / "index.html").is_file():
+        raise sb.ShimError(f"{dist} has no index.html: build the app, or drop --no-build")
+    handler = functools.partial(AppFiles, directory=str(dist))
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    except OSError as exc:
+        raise sb.ShimError(f"cannot listen on 127.0.0.1:{port}: {exc.strerror}") from exc
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def run_seatbelt(plan: RunPlan, run_dir: Path) -> int | None:
+    """Run seatbelt under the sandbox. Returns its exit code, or None when it timed out."""
+    argv = limited([
+        str(plan.sandbox), "-f", str(run_dir / "sandbox.sb"), str(plan.seatbelt), "run",
+        "--cwd", str(run_dir), "--no-open", "--headed" if plan.headed else "--headless",
+    ])
+    env = sb.child_env(os.environ, seatbelt_home=plan.home, node_dir=str(plan.node / "bin"), browsers=plan.browsers)
+    with (run_dir / "seatbelt-output.txt").open("wb") as out:
+        proc = subprocess.Popen(
+            argv, cwd=plan.home, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    try:
+        return proc.wait(timeout=sb.RUN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        stop_group(proc)
+        return None
+    except BaseException:
+        # seatbelt runs in its own session, so Ctrl-C never reaches it or Chromium.
+        stop_group(proc)
+        raise
+
+
+def read_report(run_dir: Path, exit_code: int | None, expected: frozenset[str]) -> sb.Report:
+    if exit_code is None:
+        return sb.inconclusive(f"seatbelt ran past {sb.RUN_TIMEOUT_S} s and was stopped")
+    run_json = sb.newest_run_json(run_dir)
+    if run_json is None:
+        return sb.inconclusive(f"seatbelt exited {exit_code} and wrote no run.json")
+    if run_json.stat().st_size > MAX_RUN_JSON_BYTES:
+        return sb.inconclusive("run.json is larger than the shim reads")
+    try:
+        data = json.loads(run_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return sb.inconclusive(f"run.json was unreadable: {exc}")
+    if not isinstance(data, dict):
+        return sb.inconclusive("run.json does not hold an object")
+    try:
+        return sb.parse_run(data, expected)
+    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        return sb.inconclusive(f"run.json could not be interpreted: {type(exc).__name__}")
+
+
+def build_identity(app: Path) -> dict[str, str | bool]:
+    """The commit the app folder sits on. Uncommitted changes are not checked: git status
+    can run commands that a folder's own git config names, such as core.fsmonitor or a
+    clean filter, and the folder may be a stranger's."""
+    try:
+        head = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "-C", str(app), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=False, timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        head = ""
+    return {"commit": head or "unknown", "working_tree_checked": False}
+
+
+def record(run_dir: Path, plan: RunPlan, report: sb.Report, built: bool) -> dict:
+    """Write grip-seatbelt.json. It names the newest report.html even for an INCONCLUSIVE
+    run, so whoever reads the record can still find what evidence there is."""
+    newest = sb.newest_run_json(run_dir)
+    summary = {
+        **report.to_dict(),
+        "app": str(plan.app),
+        "build": {**build_identity(plan.app), "built_by_shim_in_sandbox": built},
+        "base_url": sb.base_url_for(plan.port),
+        "headed": plan.headed,
+        "getseatbelt": {"version": sb.PINNED_VERSION, "cli_sha256": sb.PINNED_CLI_SHA256},
+        "chromium_revision": sb.PINNED_CHROMIUM_REVISION,
+        "run_dir": str(run_dir),
+        "report_html": str(newest.parent / "report.html") if newest else "",
+    }
+    (run_dir / "grip-seatbelt.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    plan = preflight(args)
+    run_dir, expected = stage_run(plan, args.flows)
+    if not args.no_build:
+        build_app(plan, run_dir)
+    server = serve_build(plan.app / "dist", plan.port)
+    try:
+        report = read_report(run_dir, run_seatbelt(plan, run_dir), expected)
+    finally:
+        server.shutdown()
+        server.server_close()
+    summary = record(run_dir, plan, report, built=not args.no_build)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(sb.summary_line(report))
+        print(f"evidence: {run_dir} (its report.html was written by untrusted code: open it knowingly)")
+    return sb.EXIT_CODES[report.verdict]
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="grip-seatbelt", description=__doc__.split("\n\n")[0])
+    sub = top.add_subparsers(dest="command", required=True)
+    install = sub.add_parser("install", help="install getseatbelt from the locked dependency list")
+    install.add_argument("--home", type=Path, default=default_home())
+    install.add_argument("--with-browser", action="store_true", help="also install the pinned Chromium build")
+    install.set_defaults(func=cmd_install)
+    run = sub.add_parser("run", help="check one app's build and print the advisory verdict")
+    run.add_argument("--app", type=Path, required=True, help="the web app folder, such as apps/grip-web")
+    run.add_argument("--home", type=Path, default=default_home())
+    run.add_argument("--port", type=int, default=sb.DEFAULT_PORT)
+    run.add_argument("--flows", type=Path, help="a folder of reviewed flow files (default: the homepage flow)")
+    run.add_argument("--headed", action="store_true", help="show the browser window (default: headless)")
+    run.add_argument("--no-build", action="store_true", help="serve the build already in the app's dist folder")
+    run.add_argument("--json", action="store_true", help="print the full record as JSON")
+    run.set_defaults(func=cmd_run)
+    return top
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except (sb.ShimError, subprocess.TimeoutExpired, OSError) as exc:
+        print(f"grip-seatbelt: {exc}", file=sys.stderr)
+        return sb.EXIT_SETUP_ERROR
+    except KeyboardInterrupt:
+        print("grip-seatbelt: interrupted; everything the shim started was stopped", file=sys.stderr)
+        return 130
+    except Exception as exc:  # a crash judged nothing, so it must never read as DO NOT MERGE
+        print(f"grip-seatbelt: internal error, nothing judged: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return sb.EXIT_CODES[sb.INCONCLUSIVE]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

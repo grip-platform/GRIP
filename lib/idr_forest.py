@@ -359,12 +359,14 @@ def _verify_node(idr: PrecogIDR) -> Verdict:
         return Verdict.DEGRADED
     if scheme == "hmac-sha256":
         import hashlib as _h, hmac as _hmac
-        from lib.audit_chain import _ensure_signing_key
+        from lib.audit_chain import _chain_verification_keys
         entry_hash = compute_entry_hash(body)
-        key = _ensure_signing_key()
+        stored = idr.audit.get("signature")
         # stored signature is always "hmac-sha256:<hex>" — _sign_real guarantees the prefix.
-        expected = "hmac-sha256:" + _hmac.new(key, entry_hash.encode(), _h.sha256).hexdigest()
-        return Verdict.VERIFIED if idr.audit.get("signature") == expected else Verdict.BROKEN
+        # Any key the record may carry counts: the install's, or a worktree's older own key.
+        sealed = {"hmac-sha256:" + _hmac.new(key, entry_hash.encode(), _h.sha256).hexdigest()
+                  for key in _chain_verification_keys()}
+        return Verdict.VERIFIED if stored in sealed else Verdict.BROKEN
     if scheme == "ed25519+ml-dsa-65":
         # Dual asymmetric + post-quantum custody (D2). Recompute the SAME body
         # digest the signer signed, then fail-closed dual-verify against the

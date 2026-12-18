@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- One job for each set. `grip-offsite-backup install` (lib/offsite_jobs.py) replaces __SET__ with the set's name,
+         __GRIP_DIR__ with the GRIP folder it resolved ($CLAUDE_DIR, else ~/.claude) and __HOME__ with the home folder.
+         It also puts in the set's schedule, and for a watched set its folders. -->
+    <key>Label</key>
+    <string>com.grip.offsite-backup.__SET__</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__GRIP_DIR__/bin/grip-offsite-backup</string>
+        <string>push</string>
+        <string>--scheduled</string>
+        <string>__SET__</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__HOME__</string>
+
+    <!-- By the calendar, never by StartInterval: launchd skips a StartInterval moment that falls in a sleep, and runs a
+         missed calendar moment once on waking. install replaces this with the set's minutes: once an hour for an hourly
+         set, every quarter of an hour for a daily one, whose run then does nothing until a copy is due. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Minute</key>
+            <integer>10</integer>
+        </dict>
+    </array>
+
+    <!-- A watched set is also copied soon after a change. macOS looks at the named folders only, not the ones below,
+         so install names every folder of the set; for a set that is not watched it removes this key. -->
+    <key>WatchPaths</key>
+    <array/>
+
+    <!-- A burst of saves costs one run a minute at most. -->
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Interactive means no disk throttle. macOS delays every disk read of a Background or Standard job while another
+         app reads the disk: measured on 5 December 2026 with restic reading 170,000 small files, 1.5 MiB/s as Standard
+         and 215 MiB/s as Interactive. The upload limit in the settings keeps the line free. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>5</integer>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>CLAUDE_DIR</key>
+        <string>__GRIP_DIR__</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__GRIP_DIR__/logs/offsite-backup-__SET__.log</string>
+    <key>StandardErrorPath</key>
+    <string>__GRIP_DIR__/logs/offsite-backup-__SET__.log</string>
+</dict>
+</plist>

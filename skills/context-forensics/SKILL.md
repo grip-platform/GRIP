@@ -2,7 +2,6 @@
 name: context-forensics
 description: Explain where a session's context window actually went — decompose usage into ambient preload, rich media, tool-output bulk, harness injections, loop turns, and the accumulated-dialogue residual; deliver a one-paragraph composition-vs-leak verdict with every number verbatim. Use when the operator asks "where did my tokens go", "why is context at N%", questions a surprising context jump, or invokes /context-forensics.
 status: Active
-effort: low
 version: 1.0.1
 created: 2026-07-17
 user_invocable: true

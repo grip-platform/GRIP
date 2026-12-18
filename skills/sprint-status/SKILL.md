@@ -1,7 +1,6 @@
 ---
 name: sprint-status
 description: Live sprint dashboard using Dynamic Context Injection. Shows git state, open PRs, issues, RSI health, and task progress in real time. Use during RSI sprints or when checking session progress.
-effort: low
 ---
 
 # /sprint-status — Live Sprint Dashboard (DCI)

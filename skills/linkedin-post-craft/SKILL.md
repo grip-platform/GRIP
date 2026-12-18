@@ -2,7 +2,6 @@
 name: linkedin-post-craft
 description: Transform a plain LinkedIn draft into a structured, distinctive, Unicode-formatted post. Reason + review first (audience, intent, anti-fluff), lift messy paragraphs into A/B/C structure, then apply the 7-element Unicode toolkit that LinkedIn renders as bold/italic in plain text. Use when the operator invokes /linkedin-post, asks to "format/polish/structure a LinkedIn post", or hands a raw draft to make it land. Cross-refs authentic-writing so the anti-fluff gate fires by construction.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-05-24
 visibility: secret

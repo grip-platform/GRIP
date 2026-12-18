@@ -17,7 +17,11 @@ right action:
 | `REQUEST_CHANGES`| Log; surface for operator/RSI loop          | No (notify) |
 | `DEFER_CHANGES`  | Log; AGORA itself self-creates the issue    | No (notify) |
 | `FAIL` / `ERROR` | `gh workflow run agora-pr-review.yml` rerun | YES         |
+| `PR_NOT_READ`    | Rerun until `PR_NOT_READ_RERUN_CAP` (3) reviews of one commit have failed to read it, the push's own review included; then hold: no rerun, and one PR comment that tells a person why | YES (capped) |
 | (none yet)       | Wait — until stale, then auto-rerun         | YES (gated) |
+
+When the newest AGORA comment is a late `PR_NOT_READ` for an older commit, the
+tick ignores it and acts on the current commit's own verdict, with the same cap.
 
 ## Why AGORA PASS is enough to merge
 
@@ -74,6 +78,7 @@ go merge it yourself after a human eye on the change.
 [tick takes action]
    gh workflow run … (rerun on FAIL/stale)
    gh pr merge --admin --squash (auto_merge if eligible)
+   gh pr comment (one hold notice per held commit, GRIP#10241)
    log to data/agora-convergence-tick.jsonl (every PR)
 ```
 
@@ -115,6 +120,12 @@ Inside any Claude session:
 The tick is idempotent — duplicate invocations don't cause double-merges
 because `gh pr merge` on an already-merged PR is a no-op error that the tick
 absorbs into telemetry.
+
+Overlapping invocations are another matter: two ticks running at the same
+moment can both read the same comments and each post the hold notice for one
+commit, or each dispatch the same rerun. So run the tick from one scheduler.
+The launchd job in Option B cannot overlap itself, because launchd skips a
+calendar firing while the job is still running (`man launchd.plist`).
 
 ### Option B — launchd (macOS, full laptop-independence)
 

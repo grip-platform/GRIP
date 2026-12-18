@@ -30,7 +30,7 @@ def main():
     try:
         r = subprocess.run(
             [sys.executable, str(KERNEL), "--regenerate"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
         )
     except Exception as exc:  # noqa: BLE001
         r = None
@@ -41,7 +41,8 @@ def main():
         STALE.parent.mkdir(parents=True, exist_ok=True)
         STALE.write_text(
             f"handover regeneration FAILED at session end: {err}\n"
-            "Next harness: run `bin/grip-cc-forensics --regenerate` by hand.\n"
+            "Next harness: run `bin/grip-cc-forensics --regenerate` by hand.\n",
+            encoding="utf-8",
         )
         print(json.dumps({"continue": True, "handover": "STALE"}), file=sys.stdout)
         return 1

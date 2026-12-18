@@ -46,6 +46,14 @@ VENV_DIR="${CLAUDE_DIR}/venv"
 VENV_PYTHON="${VENV_DIR}/bin/python3"
 BOOTSTRAP_LOCK="${CLAUDE_DIR}/cache/.venv-bootstrap.lock"
 
+# UTF-8 mode, unless somebody chose a value. On Windows a hook that names no
+# encoding otherwise reads and writes GRIP's UTF-8 files, and its children's
+# output, in the ANSI code page. The reason in full is in
+# scripts/lib/venv-utils.sh, which sets the same two names (GRIP#6821).
+if [[ -z "${PYTHONUTF8:-}" ]]; then
+    export PYTHONUTF8=1 GRIP_SET_PYTHONUTF8=1
+fi
+
 # Fast path: venv exists and is executable
 if [[ -x "$VENV_PYTHON" ]]; then
     exec "$VENV_PYTHON" "$@"

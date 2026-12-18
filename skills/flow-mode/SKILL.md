@@ -2,7 +2,6 @@
 name: flow-mode
 description: Trust-based bypass permissions earned through onboarding journey. Use when user asks about flow mode, bypass permissions, or wants to skip prompts.
 status: Active
-effort: medium
 version: 2.0.0
 created: 2025-12-31
 updated: 2026-02-03

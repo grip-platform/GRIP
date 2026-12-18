@@ -6,7 +6,6 @@ deprecated: true
 superseded_by: /recall
 linked_agent: plan-persistence
 status: active
-effort: high
 auto_generated: false
 generation_date: 2025-12-12
 ---

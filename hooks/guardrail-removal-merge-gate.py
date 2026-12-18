@@ -150,7 +150,11 @@ def _merge_argv(command: str) -> list[str] | None:
 
 
 def _fetch_diff(argv: list[str]) -> str | None:
-    """Ask gh for the PR's diff. Returns None on any doubt whatsoever."""
+    """Ask gh for the PR's diff. Returns None on any doubt whatsoever.
+
+    The diff is read as UTF-8 whatever the code page is. A byte that is not
+    UTF-8 comes back as U+FFFD. That cannot make a removed line appear, so the
+    rest of the diff is still judged."""
     if not shutil.which("gh"):
         return None
     try:
@@ -158,6 +162,8 @@ def _fetch_diff(argv: list[str]) -> str | None:
             argv,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=GH_TIMEOUT_SECONDS,
             check=False,
         )

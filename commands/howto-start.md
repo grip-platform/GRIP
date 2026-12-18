@@ -5,7 +5,7 @@ disable-model-invocation: false
 
 # /howto-start -- start GRIP
 
-**HOOK.** A bare `claude` skips GRIP's launcher. The Pro settings then do not apply.
+**HOOK.** A bare `claude` skips GRIP's launcher, so the Pro model pin and the 180K compaction do not apply.
 
 **WORKED EXAMPLE.** GRIP starts from the Terminal:
 
@@ -14,16 +14,16 @@ grip-tier pro
 gg++
 ```
 
-The first command prints `launch model: claude-sonnet-5-5` and `launch effort: medium`. The second prints a banner that starts with `GRIP · Pro plan (200K)`. Then Claude Code opens.
+`grip-tier pro` sets this computer to the Pro profile, so run it only on a Pro plan. It prints `launch model: claude-sonnet-5-5` and `launch effort: medium`. The next `gg++` prints a banner starting with `GRIP · Pro plan (200K)`, one time only.
 
-**### Your Turn.** Open Terminal. Type `gg++`. Press Enter. **Completion gate:** the banner appears, and the status line shows two rows under the prompt.
+**### Your Turn.** Open Terminal. Type `gg++`. Press Enter. **Completion gate:** Claude Code opens, and the status line shows two rows under the prompt.
 
 **COMPREHENSION CHECK:**
 
 ```
 Reply A, B, or C:
   A) Any way to open Claude Code gives me the Pro settings
-  B) Only gg++ applies the model pin, the effort level and the banner
+  B) Only gg++ applies the model pin, the 180K compaction and the banner
   C) Not sure, show me again
 ```
 

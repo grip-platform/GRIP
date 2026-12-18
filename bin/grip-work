@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Usage: grip-work {scan,board,serve,list,show,add,link,kanban} ...
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/bin/grip-py" -P -m lib.work_cli "$@"

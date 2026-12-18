@@ -34,7 +34,7 @@ from lib.wa_identities import operator_jid
 
 __all__ = [
     "OPERATOR_JID", "thread_path", "scan_for_answers", "sweep_overdue", "renotify",
-    "operator_is_afk", "notices_held",
+    "operator_is_afk", "notices_held", "widen_shared_refs", "announce_new_refs",
 ]
 
 # GRIP_OPERATOR_JID, else the private file (lib/wa_identities.py). None means no
@@ -225,6 +225,12 @@ def sweep_overdue(store: PendingStore, *, now: float | None = None) -> list[tupl
     A timer, not a turn, is the right trigger: the question is overdue whether
     or not anybody takes a turn, which is exactly what made it invisible.
 
+    Which readings share `now` (GRIP#10206): expiry, the ceiling and the notice
+    text do. Two do not: the away check (`operator_is_afk`) reads the wall clock
+    itself, and `park()` stamps its own time. A live sweep keeps them
+    milliseconds apart, but a sweep run with a past or future `now` is not
+    wholly on that clock.
+
     Returns (ref, notified) per question parked.
     """
     import time as _t
@@ -258,17 +264,65 @@ def _send_notice(store: PendingStore, question: Pending, now: float) -> bool:
     text = parking_notice(store, question, now)
     if not text or not OPERATOR_JID:
         return False
+    delivered = _post(text + "\n\nReply here with the ref and your answer.")
+    store.mark_noticed(question.question_id, now, delivered)
+    return delivered
+
+
+def _post(text: str) -> bool:
+    """Send one message to the operator; True only when the transport reports delivery."""
     try:
         from lib.whatsapp_transport import post
         # post() reports a refused or failed send as ok=False and raises only on
         # a malformed recipient, so "did not raise" is not "delivered". Record
         # what the transport said.
-        sent = post(OPERATOR_JID, text + "\n\nReply here with the ref and your answer.")
-        delivered = bool(sent.get("ok"))
+        return bool(post(OPERATOR_JID, text).get("ok"))
     except Exception:
-        delivered = False
-    store.mark_noticed(question.question_id, now, delivered)
+        return False
+
+
+def widen_shared_refs(store: PendingStore, *, now: float | None = None) -> list[str]:
+    """Give old questions that share a ref their own refs, and return the new refs (GRIP#10219).
+
+    A reply naming a shared ref is refused rather than guessed, which leaves the
+    operator without a ref he can use for those questions. The repair never waits
+    for notices: each widened question owes a notice, which `announce_new_refs`
+    sends when notices are not held.
+    """
+    import time as _t
+
+    now = _t.time() if now is None else now
+    return [p.ref for p in store.widen_shared_refs(now)]
+
+
+def announce_new_refs(store: PendingStore, *, now: float | None = None) -> bool | None:
+    """Send the one message that names the widened refs still owed, if any (GRIP#10219).
+
+    It waits while notices are held. Every try is recorded, so a failed one is
+    tried again NOTICE_RETRY_S later, at most NOTICE_ATTEMPTS times, and a
+    delivered one is never repeated. Only live questions are named: expired ones
+    are not current work, and `grip-pending expired` shows their new refs.
+    Returns whether the transport reported delivery, or None when nothing was due.
+    """
+    import time as _t
+
+    now = _t.time() if now is None else now
+    if notices_held() or not OPERATOR_JID:
+        return None
+    due = store.ref_notices_due(now)
+    if not due:
+        return None
+    delivered = _post(_refs_changed_text(due))
+    store.mark_ref_notices([p.question_id for p in due], now, delivered)
     return delivered
+
+
+def _refs_changed_text(questions: list[Pending]) -> str:
+    """The one message that tells the operator which new refs replaced a shared one."""
+    lines = [f"  {p.ref} -- {' '.join(p.summary.split())}" for p in questions]
+    return ("Some open questions shared one short ref, so a reply to it could not say "
+            "which you meant. Each now has its own ref:\n" + "\n".join(lines)
+            + f"\n\nReply with the new ref and your answer, e.g. \"{questions[0].ref} yes\".")
 
 
 def renotify(store: PendingStore, *, now: float | None = None) -> tuple[str, bool] | None:

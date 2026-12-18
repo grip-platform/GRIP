@@ -11,10 +11,12 @@ completeness ledger never reaches it, the extended rules never reach it. About
 a hundred `MEMORY.md` pointer lines do. So for that actor `MEMORY.md` is not an
 index of memory — it **is** memory, and whatever is not on it does not exist.
 
-Eviction from that index has always been positional: `lines[:195]` in
-`lib/unified_memory_brief.py`, a tail-drop. That makes **age** the predictor of
-whether a record reaches a subagent. Measured on the live corpus: 10 of the 10
-newest memory files had a live pointer, and 0 of the 100 oldest did. A cliff,
+A full index gives some pointers up. They move to an archive file
+(`lib/memory_index_archive.py`), which no subagent is given. Settled project and
+reference notes go first, because a session looks those up. Then the other records go,
+the one changed longest ago first. That makes **age** the predictor of whether a
+standing instruction reaches a subagent. Measured on the live corpus on 2026-08-25: 10
+of the 10 newest memory files had a live pointer, and 0 of the 100 oldest did. A cliff,
 not a gradient.
 
 Age is close to the worst available proxy for whether a record must travel. A
@@ -28,7 +30,7 @@ mirror, and for that actor those eight instructions did not exist.
 ## The law
 
 > **A memory record may declare itself BINDING. A binding record is
-> partitioned out of the evictable tail rather than competing for position
+> partitioned out of the lines that may leave rather than competing on age
 > against the newest arrival. Declaring it requires naming a resolvable
 > incident in which its absence caused harm that could not be undone, and the
 > pinned set is capped, so the tier is rival by construction.**
@@ -194,5 +196,5 @@ record is, not evidence that it travels),
 actor), `rules/tests-must-be-able-to-fail.md` (why a malformed declaration
 raises instead of reading as zero), and
 `rules/knowledge-maturation-functor.md` (rule-now because severe). Shim:
-`lib/binding_memory.py` · `lib/unified_memory_brief.py::_trim_to_line_limit` ·
+`lib/binding_memory.py` · `lib/unified_memory_brief.py::_lines_that_stay` ·
 `tests/test_binding_memory.py`.

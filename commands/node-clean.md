@@ -203,7 +203,6 @@ A: You likely didn't kill WindowServer (untouchable). Force logout: `sudo pkill 
 ### Related
 - `/node-clean-rollback` - Emergency restart (future)
 - Skill: `node-cleanup/SKILL.md`
-- Agent: `node-cleanup-agent.md`
 
 ---
 

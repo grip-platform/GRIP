@@ -540,8 +540,8 @@ def settings_env_pins(env: "dict[str, str]",
     Anthropic's settings reference, `env`: "A value here overwrites the same
     variable exported in your shell." So a tier variable bin/grip exports is
     overwritten at Claude Code startup by a same-named pin in settings.json —
-    the launch looks right, and the pinned value wins. GRIP's shipped settings
-    pin CLAUDE_CODE_EFFORT_LEVEL=max, which overwrites the family's effort.
+    the launch looks right, and the pinned value wins. GRIP's own settings pinned
+    CLAUDE_CODE_EFFORT_LEVEL=max until 2026-12-13, which overwrote the family's effort.
     Returns {key: pinned value}. Fail-open by design: a missing, unreadable or
     malformed file, or an `env` that is not an object, reports nothing — this
     is a notice, never a launch blocker.

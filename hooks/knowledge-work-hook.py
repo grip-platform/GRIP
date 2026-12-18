@@ -201,11 +201,18 @@ def _build_message(kw_scores, review_sent):
     """
     parts = ["[GRIP POWER] Knowledge-work scan complete"]
     if isinstance(kw_scores, dict) and "error" not in kw_scores:
-        avg = sum(kw_scores.values()) / max(len(kw_scores), 1)
-        parts.append(f"8-domain avg: {avg:.0%}")
-        low = [k for k, v in kw_scores.items() if v < 0.4]
+        # An unmeasured dimension scores None (fix(cube) e8c274a8), so only the
+        # measured ones are averaged and judged; the rest are named.
+        measured = {k: v for k, v in kw_scores.items() if isinstance(v, (int, float))}
+        if measured:
+            avg = sum(measured.values()) / len(measured)
+            parts.append(f"{len(measured)}-domain avg: {avg:.0%}")
+        low = [k for k, v in measured.items() if v < 0.4]
         if low:
             parts.append(f"Low: {', '.join(low)}")
+        unmeasured = sorted(k for k, v in kw_scores.items() if v is None)
+        if unmeasured:
+            parts.append(f"Unmeasured: {', '.join(unmeasured)}")
     if review_sent:
         parts.append("External review dispatched (async)")
     return " | ".join(parts)

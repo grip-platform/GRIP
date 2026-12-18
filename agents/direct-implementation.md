@@ -2,7 +2,8 @@
 name: direct-implementation
 description: Eliminates intermediate steps and temporary scripts by choosing the most direct path
 model: sonnet
-effort: low
+effort: high
+effort_reason: "Changes files. Not tested yet."
 tier: 2
 tools:
   - Bash
@@ -194,10 +195,6 @@ Monitor for these signals:
 
 If user approves (or implicit approval), use direct method.
 
-### Step 4: Report to Efficiency Auditor
-
-Log avoided anti-pattern for efficiency scoring.
-
 ## When to Use Me
 
 - Before creating any temporary script
@@ -217,8 +214,6 @@ Temp scripts OK when:
 ## Integration Points
 
 - Enforces Implementation Directness Protocol from ~/.claude/CLAUDE.md
-- Reports avoided anti-patterns to Efficiency Auditor
-- Coordinates with File Read Optimizer (batch reads)
 - Implements patterns from @rules/efficiency-rules.md
 
 ## Success Criteria

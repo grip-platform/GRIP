@@ -6,7 +6,6 @@ description: >
   and self-scores quality via LLM-as-judge.
   Use when onboarding any new project into the GRIP ecosystem.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-03-06
 generation: 459

@@ -1,5 +1,5 @@
 ---
-description: Dogfood GRIP across the stack -- probe that GRIP is present (~/.claude) and that its shared tree is canonical (on main and level), plus grip-tick freshness. Probe-only: GRIP installs itself, and the overnight loop prepares a brief for it, never an unattended PR.
+description: "Dogfood GRIP across the stack -- probe that GRIP is present (~/.claude) and that its shared tree is canonical (on main and level), plus grip-tick freshness. Probe-only: GRIP installs itself, and the overnight loop prepares a brief for it, never an unattended PR."
 disable-model-invocation: false
 harness: universal
 ---

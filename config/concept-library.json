@@ -37,12 +37,7 @@
   },
   "agents": {
     "concepts": {
-      "history-mining": "search past conversations, remind yourself, have we done this before, excavate history",
       "context-refresh": "refresh context, build mental model, understand codebase",
-      "pr-workflow": "create PR, pull request, push changes",
-      "dependency-guardian": "check dependencies, node_modules, venv",
-      "file-read-optimizer": "optimize reads, cache files, batch reads",
-      "efficiency-auditor": "audit efficiency, check violations, efficiency score",
       "direct-implementation": "implement directly, build feature, write code",
       "markdown-expert": "lint markdown, fix markdown, documentation",
       "solid-enforcer": "SOLID principles, single responsibility, dependency inversion",

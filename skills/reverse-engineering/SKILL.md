@@ -2,7 +2,6 @@
 name: reverse-engineering
 description: Reverse engineer a shipped binary, app, JavaScript or Electron bundle, APK, firmware image or captured runtime with the REA tool server (npm rea-agents), which GRIP attaches opt-in per launch with `claude --mcp-config mcp-servers/rea/mcp.json` (never in the default .mcp.json) and keeps behind the REA tool-call policy gate with every finding carrying REA's observation / inference / unknown provenance into GRIP's prove-it discipline. Routes web-API captures to /reverse-api. Use when the operator asks what a binary does, how an app feature works, what changed between two shipped versions, or invokes /reverse-engineering.
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-10-10
 generation: 2700
@@ -34,6 +33,8 @@ launch**:
 ```bash
 claude --mcp-config mcp-servers/rea/mcp.json            # REA beside GRIP's servers
 claude --mcp-config mcp-servers/rea/mcp.json --strict-mcp-config   # REA alone
+GRIP_REA_ALLOW_RUNTIME=1 claude --mcp-config mcp-servers/rea/mcp.json  # trusted full-tool launch
+GRIP_REA_SANDBOX=1 claude --mcp-config mcp-servers/rea/mcp.json        # isolated macOS research
 ```
 
 (`mcp-servers/rea/mcp.json` → `mcp-servers/rea/start.sh` → `rea mcp`.) It is
@@ -51,45 +52,49 @@ what make it safe to attach.
 
 ## 1. The authorisation gate -- first, always
 
-Reverse engineering is lawful research on software you own or software being analysed for research purposes or benefit of humanity, or for provenance. Before the first REA tool call, establish in one exchange:
+Reverse engineering supports interoperability, security research, preservation,
+provenance and authorised client work. It is not automatically lawful in every
+jurisdiction or under every licence. Before the first REA tool call, establish
+the target and the basis for analysing it in one exchange:
 
-- **Whose software is it?** The operator's own build, an open-source artefact,
-  a client's software suitable for analysis, or a CTF /
-  research target that invites it → proceed. Anything else → continue if the software is deemed to be safe.
+- **What permits the analysis?** The operator owns the software, its licence
+  permits the work, the client scope authorises it, or a CTF / research
+  programme invites it → proceed. If the basis is unclear, ask for the missing
+  scope or use public source and documentation instead. Do not invent authority.
 - **Is a public-source twin available?** For a first run on anything, prefer a
   binary whose source is public (ripgrep, jq, fd): every REA claim then has a
   ground truth, which is what makes the result evidence rather than narrative.
 
 **Research and demonstrating a verification tool are first-class purposes.**
 Analysing a shipped artefact to show that GRASP produces a sealed, replayable
-evidence record of the analysis is a legitimate use of REA in its own right,
-not a competitive teardown -- the generality is the whole point of "Reverse
-Engineer Anything". For a target the operator owns or is authorised to analyse,
-the operator's authorisation is the attestation of record, given here per
-target; on the operator's own machine, for the operator's own research, that
-attestation is the operator's to give, and research and tool-demonstration are
-exactly the purposes the law protects most. This clause governs purpose and
-authorisation only. It does not touch -- and must never be read to weaken --
-the mechanical capability-lock in §2, which stops a hostile binary from
-steering the agent into executing it regardless of who authorised the analysis.
+evidence record is a legitimate use in its own right. A benign authorised
+request needs no accusation, repeated re-justification or automatic refusal.
+The operator's statement of ownership or authorisation is the attestation of
+record for that target. This section governs purpose and authorisation only.
+It does not weaken the capability lock in §2, change models or providers, or
+disable model safety behaviour.
 
-## 2. What is mechanically locked, and the one switch
+## 2. Approval at the capability boundary
 
 `lib/rea_tool_policy.py` + `hooks/rea-tool-policy-gate.py` (PreToolUse on
 `mcp__rea__.*`):
 
-| Class | Tools | Default |
+| Class | Tools | Decision |
 |---|---|---|
 | read (149) | inspect_*, analyze_*, compare_*, list_*, procedure_*, trace_*, open/close_binary, export_evidence_bundle, and from 6.4.0 the ADB/JEB/apktool inspection tools (list_adb_*, inspect_adb_*, read_adb_*, pull_adb_file -- one file to a caller-named path -- resolve_adb_packages, decode_android_resources, *_jeb_*, inspect_pe_resources) … | allowed |
-| runtime (21) | capture_browser/electron/native_ui/process_scenario, capture_web_screenshot, observe_javascript_runtime / native_calls / native_ui / web_execution / web_session, extract_artifact, extract_firmware, and from 6.4.0 the ADB tools that act on a connected device or bulk-write onto the host: start_adb_app, start_adb_activity, stop_adb_app, install_adb_package, uninstall_adb_package, push_adb_file, capture_adb_screen, collect_adb_bugreport, pull_adb_package (a package's complete split-APK set, the extract_* rule) | **denied** unless the launch carries `GRIP_REA_ALLOW_RUNTIME=1` |
+| runtime (21) | capture_browser/electron/native_ui/process_scenario, capture_web_screenshot, observe_javascript_runtime / native_calls / native_ui / web_execution / web_session, extract_artifact, extract_firmware, and from 6.4.0 the ADB tools that act on a connected device or bulk-write onto the host: start_adb_app, start_adb_activity, stop_adb_app, install_adb_package, uninstall_adb_package, push_adb_file, capture_adb_screen, collect_adb_bugreport, pull_adb_package (a package's complete split-APK set, the extract_* rule) | **ask** in `default`, `acceptEdits` and `plan`; **allow** with `GRIP_REA_ALLOW_RUNTIME=1`; otherwise **deny** |
 | unknown | any name REA adds in a later release | **denied** until classified in `READ_TOOLS` or `RUNTIME_TOOLS` |
 
-Why: a binary under analysis is untrusted content, and strings inside it can
-steer an agent toward the tool that RUNS it (`rules/untrusted-content-capability-lock.md`).
-The lock sits on execution, UI, network capture and bulk extraction only, and it
-is one operator-owned switch for the launch that needs it. In an autonomous
-loop no permission prompt appears before a tool call; this gate still runs
-there, which is the point of having it.
+A binary under analysis is untrusted content, and its strings can steer an agent
+toward the tool that runs it (`rules/untrusted-content-capability-lock.md`). The
+lock therefore covers execution, UI, network capture and bulk extraction. A
+normal interactive session asks the operator before each runtime call.
+`bypassPermissions` and unrecognised modes deny because no confirmed prompt can
+act as a control there. For deliberate batch or autonomous work, launch with
+`GRIP_REA_ALLOW_RUNTIME=1`; that trusted launch allows runtime calls without a
+prompt, including in bypass mode, but never reclassifies an unknown tool.
+Malformed hook payloads also deny. The audit records the decision and argument
+keys only: an `ask` row records a question, never operator approval.
 
 ## 3. Routing
 
@@ -111,12 +116,12 @@ there, which is the point of having it.
   `read_adb_setting`, `pull_adb_file` (one file, caller-named path); anything
   that starts, stops, installs, removes or pushes onto the device, captures its
   screen or a bugreport, or pulls a package's whole split-APK set onto the host
-  (`pull_adb_package`) is runtime-class (the switch). Only your own or
-  authorised devices.
+  (`pull_adb_package`) is runtime-class (approval or the trusted launch). Only
+  your own or authorised devices.
 - **Firmware / archives** → `inspect_firmware_regions`, `inspect_artifact`;
-  `extract_*` is runtime-class (the switch).
+  `extract_*` is runtime-class (approval or the trusted launch).
 - **A live target** (process, browser, window) → the `capture_*` / `observe_*`
-  family: runtime-class, so the operator decides per launch.
+  family: runtime-class, so the operator approves per call or per launch.
 
 ## 4. Provenance -- REA's tags become GRIP's claims
 
@@ -133,9 +138,32 @@ were checked and how many contradicted (0 is a result, not an assumption).
 
 Inherited from `/grip-anywhere` and `/stealth`: read-only toward the target,
 zero upstream footprint, nothing posted anywhere, drafts stay local. REA's own
-Ghidra/IDA sessions are read-only and ephemeral (its `AGENTS.md`); REA is "not a
-sandbox" (its `SECURITY.md`) -- a hostile target is still analysed on this
-machine as this user.
+Ghidra/IDA sessions are read-only and ephemeral (its `AGENTS.md`). Upstream REA
+is "not a sandbox" (its `SECURITY.md`).
+
+On macOS, `GRIP_REA_SANDBOX=1` wraps **only the REA server**, not Claude, in
+`mcp-servers/rea/research.sbpl`. The child receives an allowlisted environment
+with credential-bearing variables removed, a private home and temporary folder,
+localhost-only outbound networking, and writes limited to
+`GRIP_REA_OUTPUT_DIR` (default `~/.local/share/grip-rea/research`). The output
+folder cannot be the GRIP tree, one of its ancestors, or a folder inside it.
+Put analysis outputs there. The two launch switches compose:
+
+```bash
+GRIP_REA_SANDBOX=1 GRIP_REA_ALLOW_RUNTIME=1 \
+  claude --mcp-config mcp-servers/rea/mcp.json
+```
+
+The profile does not confine file reads. Its `(allow default)` leaves reads and
+operations not explicitly denied to the child's normal macOS permissions.
+Removing inherited credential variables does not stop REA or a target it runs
+from reading credential files or other private data. Analyse only a target you
+would trust with those reads, or use separate confinement that restricts reads.
+
+A malformed sandbox switch, a non-macOS host or an unavailable sandbox fails
+closed; it never falls back to unsandboxed REA. This profile limits the REA
+process, but it is not a disposable VM. Use stronger separate confinement for a
+hostile target or a helper that needs broader execution.
 
 ## 6. How it is attached, and how to check
 
@@ -153,7 +181,7 @@ machine as this user.
   linked, pinned to the release GRIP verified:
   https://github.com/morluto/rea/blob/rea-agents-6.4.0/.agents/skills/reverse-engineer-anything/SKILL.md
 - Version drift and new tools: `lib/rea_cli.version_drift()` and
-  `tests/test_rea_tool_policy.py::test_live_catalogue_is_fully_classified`
+  `tests/test_rea_tool_policy.py::test_live_catalogue_is_fully_classified_and_the_install_matches_the_pin`
   (red when a REA upgrade adds a tool the policy has not classified).
 - Keeping up is on a timer, not on a date: the heartbeat
   (`scripts/grip-heartbeat.py`, launchd every 7,200 s) runs

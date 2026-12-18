@@ -417,13 +417,12 @@ def _validate_env_section(
     if not isinstance(env, dict):
         _append_error(result, path, "env must be an object", field="env")
         return
-    if "CLAUDE_CODE_EFFORT_LEVEL" in env:
-        valid_levels = {"low", "medium", "high"}
-        level = env["CLAUDE_CODE_EFFORT_LEVEL"]
-        if level not in valid_levels:
-            _append_warning(result, path, f"Unknown effort level '{level}'",
-                            field="env.CLAUDE_CODE_EFFORT_LEVEL",
-                            fix_suggestion=f"Valid levels: {', '.join(sorted(valid_levels))}")
+    valid_levels = ("low", "medium", "high", "xhigh", "max")
+    for name in ("CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_EFFORT"):
+        if name in env and env[name] not in valid_levels:
+            _append_warning(result, path, f"Unknown effort level '{env[name]}'",
+                            field=f"env.{name}",
+                            fix_suggestion=f"Valid levels: {', '.join(valid_levels)}")
 
 
 def _validate_permissions_section(

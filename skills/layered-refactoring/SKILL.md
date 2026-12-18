@@ -6,7 +6,6 @@ description: >
   config -> naming -> crypto -> data -> transport.
   Extracted from K>> (Arnold)'s SchipOTP PR chain.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /layered-refactor

@@ -44,7 +44,7 @@ def _get_branch() -> str:
     try:
         result = subprocess.run(
             ["git", "branch", "--show-current"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
             cwd=str(CLAUDE_DIR),
         )
         return result.stdout.strip() if result.returncode == 0 else ""

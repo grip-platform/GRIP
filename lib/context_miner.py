@@ -12,6 +12,11 @@ Every file and git read names UTF-8. On Windows the default is cp1252, which
 cannot decode most transcripts, and the broad excepts here turned that into
 silently missing context.
 
+The folder of the project's transcripts comes from path_encoding.project_dir,
+which gives the name that Claude Code itself uses on every platform. It lies
+under the install folder that claude_dir.get_claude_dir gives: CLAUDE_DIR when
+that is set, and the .claude folder of the home folder when it is not.
+
 VERSION: 1.0.0
 DATE: 2025-12-29
 """
@@ -23,18 +28,25 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
+try:
+    from claude_dir import get_claude_dir
+    from path_encoding import project_dir
+except ImportError:  # loaded by its file path or as lib.X, so lib/ is not itself on sys.path
+    from lib.claude_dir import get_claude_dir
+    from lib.path_encoding import project_dir
+
 
 class ContextMiner:
     """Mine context from multiple sources for fresh sessions."""
 
     def __init__(self, project_path: Path):
         self.project_path = project_path
-        self.encoded_path = self._encode_project_path(project_path)
-        self.claude_projects_dir = Path.home() / ".claude" / "projects" / self.encoded_path
-
-    def _encode_project_path(self, path: Path) -> str:
-        """Encode project path to Claude's format: /a/b -> -a-b"""
-        return str(path).replace("/", "-").replace(".", "-")
+        # project_dir refuses, with ValueError, a name that could leave the projects
+        # folder. Nothing here turns a refusal into a folder: the caller gets the error.
+        self.claude_projects_dir = project_dir(project_path, get_claude_dir())
+        # The name of the folder that is READ. It is the older name when only that
+        # folder exists, and then it can hold a space. Do not write under this name.
+        self.encoded_path = self.claude_projects_dir.name
 
     def mine(self) -> Optional[str]:
         """Return compressed context from all available sources."""

@@ -2,7 +2,6 @@
 name: python-compat-guard
 description: Prevent Python version compatibility issues in cross-environment codebases.
 status: Active
-effort: low
 version: 1.0.0
 triggers: ["python compat", "syntax error ci", "f-string error", "python version"]
 integrates: []

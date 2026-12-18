@@ -53,6 +53,18 @@ def _issue(c: dict) -> str:
                 c["title"], f' {c["url"]}')
 
 
+def _issue_comment(c: dict) -> str:
+    """A comment on a watched issue. The line opens with the issue's label. The
+    link never gives way, as in ``_fit``: the label is cut first, then the issue
+    and the author."""
+    what = f'{c["repo_short"]}#{c["number"]} @{clip(c["login"], 30)} commented'
+    link = f' {c["url"]}'
+    room = MAX_LEN - len("radar github, : ") - len(what) - len(link)
+    label = clip(c["label"], room) if c.get("label") and room >= MIN_TITLE else ""
+    head = f"radar github, {label}: " if label else "radar github: "
+    return clip(f"{head}{what}", max(MAX_LEN - len(link), MIN_HEAD)) + link
+
+
 def _mention(c: dict) -> str:
     return _fit(f'radar github: mention in {c["repo"]} ', c["title"], f' {c["url"]}')
 
@@ -71,6 +83,18 @@ def _rats(c: dict) -> str:
     return _fit(f'radar ietf: rats list mentions {c["term"]} {c["date"]} ', c["subject"], f' {c["url"]}')
 
 
+def _list_mail(c: dict) -> str:
+    """An emphasised message opens with its label, and names the label once. A
+    message that Gmail filed in Spam or Trash says so, because the operator will
+    not find it in his inbox."""
+    label = c.get("emphasis")
+    head = f"radar ietf, {clip(label, 44)}: " if label else "radar ietf: "
+    notes = [] if label and c["reason"] == label else [str(c["reason"])]
+    notes += [f'in {c["place"]}'] if c.get("place") else []
+    why = f' ({", ".join(notes)})' if notes else ""
+    return _fit(f'{head}{c["list"]} list, {clip(c["sender"], 30)} ', c["subject"], f' {c["when"]}{why}')
+
+
 def _web(c: dict) -> str:
     return _fit(f'radar web: {c["channel"]} {c["what"]} mentions ', c["term"], f' {c["url"]}')
 
@@ -81,10 +105,12 @@ FORMATTERS: dict[str, Callable[[dict], str]] = {
     "mail_failing": _mail_failing,
     "issue": _issue,
     "pr": _issue,
+    "issue_comment": _issue_comment,
     "mention": _mention,
     "rollup": _rollup,
     "rev": _rev,
     "rats": _rats,
+    "list_mail": _list_mail,
     "web": _web,
 }
 

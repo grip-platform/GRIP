@@ -2,7 +2,6 @@
 name: grip-post
 description: Writes and gates a public post in GRIP's voice - plain language, no hype or shilling, every world-event claim sourced with a URL and the date it was fetched, opinion framed as the operator's own, a provenance block, copy-paste-ready plain text, one PDF or image per post, leak sweep and pixel check - by running the grip-post CLI's check, ground-check and Unicode transforms over the draft. Use when drafting a LinkedIn post, a public update, or a post series for the operator to publish by hand. Never posts anywhere.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-09-08
 user_invocable: true

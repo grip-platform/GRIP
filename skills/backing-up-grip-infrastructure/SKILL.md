@@ -2,7 +2,6 @@
 name: backing-up-grip-infrastructure
 description: Creates tiered GRIP backups (quick/full/complete) and restores with conflict handling. Use when invoking /backup-grip, before upgrades, or for disaster recovery.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /backup-grip

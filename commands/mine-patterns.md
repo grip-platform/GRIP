@@ -46,8 +46,9 @@ arithmetic and costs nothing to compute.
 ### Class C is a capacity problem, not a backlog
 
 The obvious fix — add a pointer for each unreachable record — **is not available**.
-`lib/unified_memory_brief.py:608` caps the index at `MEMORY_LINE_LIMIT = 195` lines (a
-5-line margin under a 200-line platform truncation) and trims the overflow. That cap is
+`lib/unified_memory_brief.py` caps the index at `MEMORY_LINE_LIMIT = 195` lines (a
+5-line margin under a 200-line platform truncation) and moves the pointers it has no room
+for to an archive file (`lib/memory_index_archive.py`). No session loads an archive file. That cap is
 **pre-existing platform behaviour, not something this tooling enforces** — `lib/pattern_mining.py`
 only measures reachability and never writes the index — so the constant will not appear in
 this change's diff. Confirm it in the tree rather than the diff:
@@ -55,7 +56,7 @@ this change's diff. Confirm it in the tree rather than the diff:
 uses 137 of those lines, so there is headroom for roughly **58 pointers against 343
 unreachable records**.
 
-Reachability is therefore **rival**: a pointer added is, past the cap, a pointer evicted.
+Reachability is therefore **rival**: a pointer added is, past the cap, a pointer archived.
 Most records are cold storage by construction, and no amount of diligence changes that.
 
 This makes the miner *more* useful rather than less. Its job for Class C is not to generate

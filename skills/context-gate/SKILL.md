@@ -11,7 +11,6 @@ triggers:
   - context 80%
   - sensing compression
   - session.start (auto-load)
-effort: low
 ---
 
 # Context Gate (Unified Enforcement Hook)

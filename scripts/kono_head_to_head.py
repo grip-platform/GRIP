@@ -51,6 +51,7 @@ LIB = REPO / "lib"
 if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 from claude_dir import get_claude_dir  # noqa: E402
+from path_encoding import project_dir  # noqa: E402
 
 SPLIT_SALT = "kono-h2h-2026-10-17"
 HELDOUT_BYTE_CUTOFF = 77  # first sha256 byte below this -> held-out (77/256, about 30%)
@@ -767,10 +768,18 @@ def cmd_report(args) -> None:
 # --- entry point --------------------------------------------------------------------
 
 def default_paths() -> tuple[Path, Path, Path]:
+    """The trial's scratch folder, the install's memory folder and the live KONO database.
+
+    The memory folder is the install's project folder below projects/, named by
+    path_encoding.project_dir (GRIP#6821). The name was made here by hand from
+    '/' and '.' only. For a Windows install that name was the install's whole
+    path, so the join left projects/ and named a stray folder beside the
+    install. A path with a space kept the space.
+    """
     home = get_claude_dir().resolve()
-    slug = str(home).replace("/", "-").replace(".", "-")
+    memory = project_dir(str(home), home) / "memory"
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    return home / "state" / f"kono-trial-{day}", home / "projects" / slug / "memory", home / "embeddings.db"
+    return home / "state" / f"kono-trial-{day}", memory, home / "embeddings.db"
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

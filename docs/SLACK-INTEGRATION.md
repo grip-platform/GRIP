@@ -81,23 +81,23 @@ Follow the interactive prompts.
 
 ### Option B: Manual installation
 
+Run the command in your own terminal, outside Claude Code. It asks for the bot token and shows nothing as you type, so the token is not in the command, the shell history or a chat.
+
 **Basic (all public channels):**
 
 ```bash
-claude mcp add --scope user --transport stdio \
-  -e SLACK_BOT_TOKEN=xoxb-your-token-here \
-  -e SLACK_TEAM_ID=T01234ABCDE \
-  slack -- npx -y @modelcontextprotocol/server-slack
+~/.claude/bin/grip-mcp-add slack --secret SLACK_BOT_TOKEN \
+  --env SLACK_TEAM_ID=T01234ABCDE \
+  -- npx -y @modelcontextprotocol/server-slack
 ```
 
 **Restricted to specific channels (recommended for production):**
 
 ```bash
-claude mcp add --scope user --transport stdio \
-  -e SLACK_BOT_TOKEN=xoxb-your-token-here \
-  -e SLACK_TEAM_ID=T01234ABCDE \
-  -e SLACK_CHANNEL_IDS=C0EXAMPLE01,C56789FGHIJ \
-  slack -- npx -y @modelcontextprotocol/server-slack
+~/.claude/bin/grip-mcp-add slack --secret SLACK_BOT_TOKEN \
+  --env SLACK_TEAM_ID=T01234ABCDE \
+  --env SLACK_CHANNEL_IDS=C0EXAMPLE01,C56789FGHIJ \
+  -- npx -y @modelcontextprotocol/server-slack
 ```
 
 To find channel IDs: right-click a channel in Slack > **View channel details** > scroll to the bottom.
@@ -139,7 +139,7 @@ Claude Code will prompt for confirmation before executing each Slack action (pos
 
 ### Server not appearing after install
 
-1. Ensure you ran the `claude mcp add` command (not npm install)
+1. Ensure you ran the command from Step 5 (not npm install)
 2. Restart Claude Code completely
 3. Run `claude mcp list` to verify
 4. Check `~/.claude.json` for the `mcpServers.slack` entry

@@ -2,7 +2,6 @@
 name: intel-linkedin
 description: One-command orchestrator that launches Brave-CDP (if down) and runs linkedin-feed-scout, surfacing the comment-draft report path for manual review and publish. Use when V>> wants to do a fast LinkedIn feed engagement round without the two-terminal dance. Tier-1 attended only — manual publish gate preserved.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-21
 generation: 656

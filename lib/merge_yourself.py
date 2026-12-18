@@ -85,8 +85,11 @@ _CODEX_MARKER_RE = re.compile(r"codex-review-state:v1\s+(.*?)\s*-->")
 #: The review entries a v1 marker carries; one that is present but not an
 #: object cannot be read (Codex on GRIP#9293).
 _REVIEW_KEYS = ("code_review", "security_review")
-#: Codex's reply when it is out of review quota (bin/grip-pr-monitor).
-_QUOTA_RE = re.compile(r"reached your Codex usage limits", re.IGNORECASE)
+#: Codex's reply when it is out of review quota (bin/grip-pr-monitor), in both wordings it
+#: has used: "You have reached your Codex usage limits", and since 2026-12-16 (GRIP#10835)
+#: "Codex usage limits have been reached for code reviews".
+_QUOTA_RE = re.compile(r"reached your Codex usage limits|Codex usage limits have been reached",
+                       re.IGNORECASE)
 _GRAPHQL = (
     "query($owner: String!, $name: String!, $number: Int!) {"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"

@@ -167,6 +167,11 @@ providers:
       - meta-llama/llama-4-scout
       - meta-llama/llama-4-maverick
       - openrouter/free
+      # Address-only anchors researched 2026-12-13. Public endpoint health is
+      # not account-Served or WORKING evidence; no implicit route names them.
+      - minimax/minimax-m4
+      - amazon/ergo-1.0
+      - qwen/qwen4-35b-a3b
     # 2026-08-30 live OpenRouter list: nvidia/nemotron-3-super-120b → -a12b;
     # meta/llama-3.3-70b → meta-llama/llama-3.3-70b-instruct;
     # llama-4-scout/maverick dropped their -17b-16e/-128e suffixes.
@@ -177,7 +182,10 @@ providers:
     type: cloud
     base_url: https://api.openai.com/v1
     api_key_source: keychain:grip-openai
-    models: [gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-4o, gpt-6-astra, gpt-6.2-astra, gpt-6.2-sol]
+    models: [gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna, gpt-5.5, gpt-5.4, gpt-5.4-mini, gpt-5.4-nano, gpt-4o, gpt-6-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.3-astra]
+    # gpt-6.3-astra was appended 2026-12-13 as an address-only anchor. Keeping
+    # it last preserves --gpt astra, --gpt sol and --gpt 6; account-Served and
+    # WORKING remain UNVERIFIED and no implicit route names it.
     # gpt-6-astra sits before the two 2026-11-24 additions, against this list's
     # newest-first habit, because the order is semantics rather than chronology:
     # grip_harness_family.tier_match answers a qualifier with the FIRST model

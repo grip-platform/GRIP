@@ -15,6 +15,26 @@ from pathlib import Path
 from typing import List, Optional
 from path_encoding import encode_project_path
 from claude_dir import get_claude_dir
+from file_lock import LockTimeoutError, locked_read_modify_write
+
+
+def _apply_to_index(memory_path: Path, all_matches: dict, threshold: float) -> str | None:
+    """Mark the matched TODO rows in ``memory_path``, under the lock every
+    MEMORY.md writer shares.
+
+    The rows in ``all_matches`` came from text that was read before a slow network
+    fetch. They decide WHICH rows to resolve, never what the file then contains: the
+    text is read again here, and apply_resolutions rewrites only the rows it
+    matched, so a pointer or TODO added since is carried through.
+
+    Returns the written text, or None when no row changed. Raises OSError or
+    LockTimeoutError when the index could not be read or written.
+    """
+    def _modify(current: str) -> str | None:
+        updated = apply_resolutions(current, all_matches, threshold=threshold)
+        return updated if updated != current else None
+
+    return locked_read_modify_write(memory_path, _modify)
 
 
 # --- Data structures ---
@@ -400,6 +420,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_apply(memory_path: Path, all_matches: dict, threshold: float) -> int:
+    """The ``apply`` command: update MEMORY.md and say what happened."""
+    try:
+        written = _apply_to_index(memory_path, all_matches, threshold)
+    except (OSError, LockTimeoutError) as exc:
+        print(f"Error: {memory_path} was not updated: {exc}", file=sys.stderr)
+        return 1
+    if written is None:
+        print("No TODOs resolved. MEMORY.md unchanged.")
+    else:
+        print(f"Updated {memory_path}")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -415,7 +449,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Error: {memory_path} not found", file=sys.stderr)
         return 1
 
-    memory_content = memory_path.read_text()
+    try:
+        memory_content = memory_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"Error: {memory_path} could not be read: {exc}", file=sys.stderr)
+        return 1
     todos = parse_todos(memory_content)
 
     if not todos:
@@ -439,13 +477,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     elif args.command == "apply":
-        updated = apply_resolutions(memory_content, all_matches, threshold=args.threshold)
-        if updated == memory_content:
-            print("No TODOs resolved. MEMORY.md unchanged.")
-        else:
-            memory_path.write_text(updated)
-            print(f"Updated {memory_path}")
-        return 0
+        return _run_apply(memory_path, all_matches, args.threshold)
 
     elif args.command == "unresolved":
         unresolved = find_unresolved(all_matches, threshold=args.threshold)

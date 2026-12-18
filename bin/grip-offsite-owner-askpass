@@ -1,0 +1,5 @@
+#!/bin/sh
+# grip-offsite-owner-askpass -- gives ssh-keygen the owner key's passphrase from the login keychain.
+# ssh-keygen runs it through SSH_ASKPASS (lib/offsite_owner.py). The keychain item trusts no program, so macOS asks
+# V>> before it answers. The passphrase goes to ssh-keygen through this pipe and nowhere else.
+exec /usr/bin/security find-generic-password -a grip-offsite-owner -s com.grip.offsite.owner -w

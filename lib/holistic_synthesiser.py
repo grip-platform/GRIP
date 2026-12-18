@@ -53,6 +53,7 @@ _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 from claude_dir import get_claude_dir  # noqa: E402
+from memory_record import is_private  # noqa: E402
 from path_encoding import project_dir  # noqa: E402
 
 _GRIP_HOME = get_claude_dir()
@@ -171,41 +172,6 @@ def _frontmatter_description(raw: str) -> str:
     return value
 
 
-# A record may declare itself private: `private: true` in its frontmatter, at the
-# top level or under `metadata:`. It is then left out of the kernel entirely --
-# not ledgered, not inlined, not summarised, not counted. The kernel is a tracked
-# file regenerated into the shared tree, so even a record's NAME in it is one
-# commit from the repository, and `rules/personal-matters-stay-private.md` keeps
-# personal matters out of GRIP by every route. The scrub in `_scrub` replaces
-# denylisted names; it cannot know that a title describes a personal matter.
-# Measured 2026-10-09: a `project` record on a personal matter of the
-# operator's, whose own description said "local only, never in the repo",
-# reached the shared tree's kernel as a summarised body line. Only the leading
-# frontmatter block is read, so the same line in a body hides nothing
-# (tests/test_holistic_private_records.py).
-_PRIVATE = re.compile(r"^\s*private:\s*true\s*$", re.MULTILINE)
-
-
-def _frontmatter(raw: str) -> str:
-    """The leading ``---`` block of a record, read to its closing delimiter, or
-    "" when the file has none.
-
-    Deliberately NOT cut at ``_FRONTMATTER_SCAN_CHARS``: a long quoted
-    description pushes a ``private: true`` line past any fixed window, and a
-    marker that is cut off is a record that goes public (Codex on GRIP#7797).
-    Only a block with no closing delimiter is bounded by the window.
-    """
-    if not raw.startswith("---"):
-        return ""
-    end = raw.find("\n---", 3)
-    return raw[:end] if end != -1 else raw[:_FRONTMATTER_SCAN_CHARS]
-
-
-def _is_private(raw: str) -> bool:
-    """True when the record's frontmatter declares ``private: true``."""
-    return bool(_PRIVATE.search(_frontmatter(raw)))
-
-
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
 
@@ -223,9 +189,21 @@ def _parse_index(memory_index: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
+# A record may declare itself private: `private: true` in its frontmatter, at the
+# top level or under `metadata:`. It is then left out of the kernel entirely --
+# not ledgered, not inlined, not summarised, not counted. The kernel is a tracked
+# file regenerated into the shared tree, so even a record's NAME in it is one
+# commit from the repository, and `rules/personal-matters-stay-private.md` keeps
+# personal matters out of GRIP by every route. The scrub in `_scrub` replaces
+# denylisted names; it cannot know that a title describes a personal matter.
+# Measured 2026-10-09: a `project` record on a personal matter of the
+# operator's, whose own description said "local only, never in the repo",
+# reached the shared tree's kernel as a summarised body line. Only the leading
+# frontmatter block is read, so the same line in a body hides nothing
+# (tests/test_holistic_private_records.py).
 def _enumerate(memory_dir: Path, memory_index: Path) -> list[MemoryEntry]:
     """Mechanically enumerate EVERY memory file (R1), except one that declares
-    itself private (`_is_private`). Index supplies the human title/hook; files
+    itself private (`memory_record.is_private`). Index supplies the human title/hook; files
     missing from the index are still enumerated (filename-derived title) so
     nothing escapes the ledger. A private record is left out of the ledger and
     the body alike, and `verify` reads this same enumeration, so the omission
@@ -242,7 +220,7 @@ def _enumerate(memory_dir: Path, memory_index: Path) -> list[MemoryEntry]:
             raw = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             raw = ""
-        if _is_private(raw):
+        if is_private(raw):
             continue
         title, hook = index.get(fn, (fn.removesuffix(".md").replace("_", " "), ""))
         # Classification stays keyed on the INDEX hook, deliberately: the chain

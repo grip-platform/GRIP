@@ -232,7 +232,7 @@ def project_scope_key(project_path: Path) -> str:
     try:
         result = subprocess.run(
             ["git", "-C", str(p), "remote", "get-url", "origin"],
-            capture_output=True, text=True, timeout=3, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3, check=False,
         )
         if result.returncode == 0:
             raw = result.stdout.strip()

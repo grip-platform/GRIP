@@ -2,7 +2,6 @@
 name: auto-mode
 description: LLM-inferred mode and skill selection. Uses free external models (Gemini Flash, Groq) to semantically analyse prompts and activate optimal mode stacks. Replaces keyword matching with genuine inference.
 status: Active
-effort: high
 version: 1.0.0
 ---
 

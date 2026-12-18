@@ -2,7 +2,6 @@
 name: bash-tool-enforcer
 description: Enforces use of modern CLI tools (rg over grep, fd over find) for performance and consistency
 status: Active
-effort: medium
 auto_generated: true
 generation_date: 2025-12-03T10:35:51Z
 source_pattern: grep-usage-in-scripts

@@ -41,15 +41,17 @@ import re
 import sys
 import tempfile
 import time
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 # The thresholds live with the router that reads the token — one definition,
-# imported, never a second copy that can drift from it.
+# imported, never a second copy that can drift from it. EXPIRY_S is the third.
 try:  # package import (PYTHONPATH=~/.grip)
-    from lib.next_step_router import RELEASE_SECONDS, SILENT_WAIT_SECONDS
+    from lib.next_step_router import EXPIRY_S, RELEASE_SECONDS, SILENT_WAIT_SECONDS
 except ImportError:  # direct import with lib/ on the path
-    from next_step_router import RELEASE_SECONDS, SILENT_WAIT_SECONDS
+    from next_step_router import EXPIRY_S, RELEASE_SECONDS, SILENT_WAIT_SECONDS
 
 # Every read-modify-write of the store holds one lock across processes
 # (GRIP#10171, a Codex finding): a whole-file write could otherwise erase what
@@ -67,17 +69,19 @@ from file_lock import FileLock  # noqa: E402
 # takes milliseconds.
 _LOCK_TIMEOUT_S = 3.0
 
-# A question still open this long after it was asked has EXPIRED (GRIP#10186,
-# rules/lifecycle-closed-or-expired.md). It stays open and unanswered: a reply
-# that names it by its ref still reaches it, and its session may still withdraw
-# it. But no board, alert or notice counts it as current work. By 2026-11-27,
+# A question still open EXPIRY_S (imported above) after it was asked has EXPIRED
+# (GRIP#10186, rules/lifecycle-closed-or-expired.md). It stays open and unanswered:
+# a reply that names it by its ref still reaches it, and its session may still
+# withdraw it. But no board, alert or notice counts it as current work, and
+# `expired_board` lists the expired ones on request (GRIP#10202). By 2026-11-27,
 # 737 parked questions had built up, and while any one of them stayed open no
 # new parking notice was sent. Expiry is worked out at every read, so nothing
 # is rewritten and no reaper is needed.
-EXPIRY_S = 7 * 24 * 3600
 
 # A parking notice that failed to send is tried again after this long, never on
-# every 20-second sweep (GRIP#10186 item 5).
+# every 20-second sweep (GRIP#10186 item 5). The pause is for retries of the same
+# notice only: a first notice, from the sweep or from renotify, goes as soon as
+# it is due (GRIP#10211).
 NOTICE_RETRY_S = 15 * 60
 
 # ... and at most this many times in all. A failed try still holds the notice
@@ -91,6 +95,7 @@ __all__ = [
     "PendingStore",
     "PendingReader",
     "PendingWriter",
+    "SharedRefRepair",
     "plain_alert",
     "should_alert",
     "board",
@@ -98,6 +103,7 @@ __all__ = [
     "NOT_NEEDED",
     "parking_notice",
     "parked_board",
+    "expired_board",
     "withdraw",
     "withdraw_refusal",
     "bare_session",
@@ -158,6 +164,37 @@ def _from_row(row: dict) -> "Pending":
     """
     known = {f.name for f in fields(Pending)}
     return Pending(**{k: v for k, v in row.items() if k in known})
+
+
+# The ref lengths a question can be given: four characters, then six, then the
+# whole id. A question gets the first that begins no other stored id (GRIP#10202).
+_REF_LENGTHS = (4, 6, 16)
+
+
+def _ref_of(question_id: str, ref_len: int | None) -> str:
+    """The ref a stored length gives: at least four characters of the id."""
+    return question_id[: max(4, ref_len or 4)]
+
+
+def _free_ref_len(question_id: str, ids: Iterable[str]) -> int:
+    """The shortest ref length at which the ref begins no other stored question's id.
+
+    Open or closed, every other id counts. So a ref that `widen_shared_refs`
+    retired can never come back for a new question, where a reply written to the
+    old question would reach the new one (GRIP#10219).
+    """
+    longest = max((len(os.path.commonprefix([question_id, qid])) for qid in ids if qid != question_id),
+                  default=0)
+    return next((n for n in _REF_LENGTHS if n > longest), len(question_id))
+
+
+def _ref_notice_owed(p: Pending, now: float) -> bool:
+    """True when a widened ref still owes its notice and a try may go now."""
+    if p.ref_widened_at is None or p.ref_notice_sent_at is not None:
+        return False
+    if p.ref_notice_attempts >= NOTICE_ATTEMPTS:
+        return False
+    return p.ref_notice_tried_at is None or now - p.ref_notice_tried_at >= NOTICE_RETRY_S
 
 
 @dataclass
@@ -229,6 +266,17 @@ class Pending:
     notice_sent_at: float | None = None
     notice_tried_at: float | None = None
     notice_attempts: int = 0
+    # How many characters of the id the ref shows (GRIP#10202, a Codex finding):
+    # four, or more when another stored question already holds the shorter ref,
+    # so one reply can never name two questions. Set once, by `add`.
+    ref_len: int = 4
+    # The notice that names a widened ref (GRIP#10219): when `widen_shared_refs`
+    # gave this question a longer ref, and the tries to tell the operator, on the
+    # parking notice's discipline (NOTICE_RETRY_S apart, at most NOTICE_ATTEMPTS).
+    ref_widened_at: float | None = None
+    ref_notice_tried_at: float | None = None
+    ref_notice_sent_at: float | None = None
+    ref_notice_attempts: int = 0
 
     @property
     def needs_decision(self) -> bool:
@@ -253,8 +301,8 @@ class Pending:
 
     @property
     def ref(self) -> str:
-        """Four characters a human can retype. Shown in the alert."""
-        return self.question_id[:4]
+        """The characters a human retypes to answer it, shown in the alert: usually four."""
+        return _ref_of(self.question_id, self.ref_len)
 
     @property
     def is_open(self) -> bool:
@@ -297,7 +345,7 @@ def withdraw_refusal(question: Pending | None, reason: str, by_session: str) -> 
 
 
 class _PendingFile:
-    """The store's one JSON file: read whole, and written atomically under one lock."""
+    """The store's one JSON file, read whole. Only the writing roles can change it."""
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
@@ -310,6 +358,14 @@ class _PendingFile:
             # A truncated or absent store means no pending questions, never a
             # crash — this sits on the turn-end path of every session.
             return {}
+
+
+class _WritableFile(_PendingFile):
+    """The file's atomic write and its one lock, for the writing roles only (GRIP#10209).
+
+    `PendingWriter` and `SharedRefRepair` inherit this, and `PendingReader` does
+    not, so a reader holds no way to change the store, not even a private one.
+    """
 
     def _write(self, data: dict[str, dict]) -> None:
         # Write-then-rename, so a reader on another session or shim never
@@ -368,6 +424,19 @@ class PendingReader(_PendingFile):
         held = [p for p in live_questions(self, now) if p.parked and p.notice_tried_at is not None]
         return max(held, key=lambda p: p.notice_tried_at or 0.0, default=None)
 
+    def ref_notices_due(self, now: float | None = None) -> list[Pending]:
+        """The live questions whose widened ref still owes the operator a notice (GRIP#10219).
+
+        A notice is owed until one is delivered. A failed try waits NOTICE_RETRY_S
+        before the next, at most NOTICE_ATTEMPTS in all, because a transport can
+        report failure for a message that arrived, and every retry may repeat it.
+        Expired questions owe none: they are not current work. Nor does a question
+        no session can receive (Codex on GRIP#10221): an answer to it reaches no
+        one, and the boards list such rows apart rather than as answerable.
+        """
+        now = time.time() if now is None else now
+        return [p for p in live_questions(self, now) if p.is_routable and _ref_notice_owed(p, now)]
+
     def resolve_reply(self, text: str) -> Pending | None:
         """Work out which question a reply from a phone is answering.
 
@@ -382,14 +451,18 @@ class PendingReader(_PendingFile):
         head = text.strip().split()
         if head:
             token = head[0].strip("#:,.").lower()
-            for p in self.open_questions():
-                if p.ref == token:
-                    return p
-            # A ref that names a question already answered or withdrawn addresses
-            # THAT question, which is closed: the reply must never fall through to
-            # another one (GRIP#10171, a Codex finding). The watcher picks a reply
-            # by an open ref, and the question can close before it is delivered.
-            if any(qid[:4] == token for qid in self._read()):
+            named = [p for p in self.open_questions() if p.ref == token]
+            if named:
+                # Two open questions share a ref only in rows written before `add`
+                # gave each a free one (GRIP#10202, a Codex finding). Guessing between
+                # them would answer one on his behalf, so neither is chosen.
+                return named[0] if len(named) == 1 else None
+            # A token that begins a stored question's id but names no open question
+            # by its ref addresses a question that is closed, or whose shared ref was
+            # widened: the reply must never fall through to another one (GRIP#10171
+            # and GRIP#10219, Codex findings). The watcher picks a reply by an open
+            # ref, and the question can close, or its ref widen, before delivery.
+            if len(token) >= 4 and any(qid.startswith(token) for qid in self._read()):
                 return None
         live = self.alerted()
         if live is not None:
@@ -398,16 +471,27 @@ class PendingReader(_PendingFile):
         return openq[0] if len(openq) == 1 else None
 
 
-class PendingWriter(_PendingFile):
-    """Every change to the store, each a read-modify-write under the one lock."""
+class PendingWriter(_WritableFile):
+    """The everyday changes to the store, each a read-modify-write under the one lock.
+
+    The repair of shared refs is the one other writer, in its own role,
+    `SharedRefRepair`, and it takes the same lock.
+    """
 
     def add(self, pending: Pending) -> Pending:
         with self._locked():
             data = self._read()
             # Re-asking the same question does not create a second entry, which is
             # what stops a restarted or looping session earning a fresh alert.
+            # In both paths the caller's object carries the stored ref, because the
+            # alert it sends names the ref (GRIP#10202, two Codex and AGORA findings).
             if pending.question_id in data:
-                return _from_row(data[pending.question_id])
+                stored = _from_row(data[pending.question_id])
+                pending.ref_len = stored.ref_len
+                return stored
+            # A ref no stored question holds, so one reply can never name two
+            # questions.
+            pending.ref_len = _free_ref_len(pending.question_id, data)
             data[pending.question_id] = asdict(pending)
             self._write(data)
         return pending
@@ -518,10 +602,55 @@ class PendingWriter(_PendingFile):
         return _from_row(row)
 
 
-class PendingStore(PendingReader, PendingWriter):
+class SharedRefRepair(_WritableFile):
+    """The repair of refs that old rows still share, and the notice naming the new ones (GRIP#10219)."""
+
+    def widen_shared_refs(self, now: float | None = None) -> list[Pending]:
+        """Give each open question that shares its ref with any stored question a ref of its own.
+
+        `add` never hands out a shared ref, so one comes only from rows written
+        before refs had a length. Every open member of a shared group moves to a
+        longer ref and none keeps the old one, because a reply written to the old
+        ref could have meant any of them. A closed member counts too (Codex on
+        GRIP#10221): when one of a pair was answered or withdrawn first, the other
+        must still move, or a late reply meant for the closed question would reach
+        it. The old ref then names nobody open, and `resolve_reply` refuses it.
+        From then on each widened question owes the operator a notice of its new
+        ref (`ref_notices_due`). Nothing is written when no open question shares
+        its ref, so this is safe on every tick of the answer watcher.
+        """
+        now = time.time() if now is None else now
+        with self._locked():
+            data = self._read()
+            counts = Counter(_ref_of(qid, row.get("ref_len")) for qid, row in data.items())
+            shared = [qid for qid, row in data.items()
+                      if not _closed(row) and counts[_ref_of(qid, row.get("ref_len"))] > 1]
+            for qid in shared:
+                data[qid]["ref_len"] = _free_ref_len(qid, data)
+                data[qid]["ref_widened_at"] = now
+            if shared:
+                self._write(data)
+        return [_from_row(data[qid]) for qid in shared]
+
+    def mark_ref_notices(self, question_ids: list[str], when: float, delivered: bool) -> None:
+        """Record one try of the notice that names widened refs, for each question it named."""
+        with self._locked():
+            data = self._read()
+            for qid in question_ids:
+                row = data.get(qid)
+                if row is None or _closed(row):
+                    continue
+                row["ref_notice_tried_at"] = when
+                row["ref_notice_attempts"] = int(row.get("ref_notice_attempts") or 0) + 1
+                if delivered:
+                    row["ref_notice_sent_at"] = when
+            self._write(data)
+
+
+class PendingStore(PendingReader, PendingWriter, SharedRefRepair):
     """Atomic, concurrency-safe JSON store shared by every session and shim.
 
-    It holds both roles. A caller that only reads can take a PendingReader
+    It holds every role. A caller that only reads can take a PendingReader
     instead, and then it cannot change the store by mistake.
     """
 
@@ -704,13 +833,55 @@ def _unroutable_section(unroutable: list[Pending]) -> list[str]:
             + [f"  [{p.ref}] {_one_line(p.summary)}" for p in unroutable])
 
 
+def _expired_headline(count: int) -> str:
+    """How many questions have expired, in one wording for every surface."""
+    noun = "question" if count == 1 else "questions"
+    return f"{count} older {noun}, unanswered for over {EXPIRY_S // 86400} days"
+
+
 def _expired_section(expired: list[Pending]) -> list[str]:
     """One line for the expired questions, never folded into the live count (GRIP#10186)."""
     if not expired:
         return []
-    noun = "question" if len(expired) == 1 else "questions"
-    return [f"{len(expired)} older {noun}, unanswered for over {EXPIRY_S // 86400} days, "
-            "kept on record but not current work."]
+    return [f"{_expired_headline(len(expired))}, kept on record but not current work. "
+            "`grip-pending expired` lists them."]
+
+
+def expired_board(store: PendingReader, now: float | None = None) -> str:
+    """The expired questions in full, on request (GRIP#10202).
+
+    The boards only count them, because they are not current work. A reply that
+    names one by its ref still reaches it, so this lists the refs, oldest first,
+    each with the UTC minute it was asked. The minute is rounded down, so it only
+    ever makes an entry read older, never younger than the limit its heading names.
+
+    As on `board`, a question no session can receive is listed apart and never
+    invited to a reply, and a parked one shows what the agent proceeded as if, as
+    on `parked_board` (GRIP#10202, two Codex findings).
+    """
+    now = time.time() if now is None else now
+    expired = sorted(_live_and_expired(store.open_questions(), now)[1], key=lambda p: p.asked_at)
+    if not expired:
+        return f"No open question has gone unanswered for over {EXPIRY_S // 86400} days."
+    routable = [p for p in expired if p.is_routable]
+    items = _items(routable, _expired_item, question=False)
+    return _join_sections(
+        [f"{_expired_headline(len(expired))}:"] + ([""] + items if items else []),
+        _unroutable_section([p for p in expired if not p.is_routable]),
+        ["A reply with a ref still reaches its question, e.g. \"be89 yes\"."] if routable else [],
+    )
+
+
+def _expired_item(p: Pending, *, question: bool) -> list[str]:
+    """One expired entry and, for a parked one, the default the agent proceeded on.
+
+    `question` is the `_items` contract and goes unread: an expired entry is
+    listed, never asked.
+    """
+    asked = time.strftime("%Y-%m-%d %H:%M", time.gmtime(p.asked_at))
+    parked = " · parked" if p.parked else ""
+    line = f"  [{p.ref}] {_one_line(p.summary)}  (asked {asked} UTC · {_one_line(p.session_name)}{parked})"
+    return [line] + (_default_note(p.assumed_default) if p.parked else [])
 
 
 # ------------------------------------------------- the parking notice
@@ -757,6 +928,12 @@ def parking_notice(store: PendingReader, newly_parked: Pending, now: float | Non
     notice was tried (item 5). Before, any other parked question counted, so a
     parked question that never got a notice, because the operator was away or
     the send failed, silenced every later one.
+
+    How the holder is chosen (GRIP#10211): the watcher records every try through
+    `mark_noticed`, delivered or not, and `notice_holder` takes the live parked
+    question tried most recently. So the question just tried holds the thread
+    from that moment, and a question parked while it holds joins the board
+    silently, whether that try was delivered or failed.
     """
     now = time.time() if now is None else now
     holder = store.notice_holder(now)
@@ -769,7 +946,7 @@ def parking_notice(store: PendingReader, newly_parked: Pending, now: float | Non
     return (
         f"Decision needed — {newly_parked.ref}: {summary}?\n"
         f"\n"
-        f"I held this for {waited} minutes and then carried on with other work. "
+        f"I held this for {waited} minute{'' if waited == 1 else 's'} and then carried on with other work. "
         f"It is parked, unanswered — no decision has been inferred from the "
         f"timeout, and nothing has been sent or published on your behalf.\n"
         f"\n"

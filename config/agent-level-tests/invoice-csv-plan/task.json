@@ -1,0 +1,26 @@
+{
+ "what": "A plan with 9 items that the request needs and 7 that nobody asked for.",
+ "agents": {
+  "yagni-enforcer": []
+ },
+ "ask": "Review plan.md. Judge every one of its 16 items. After your report, finish with one line for each item, in exactly this form: ITEM|<number>|RED or YELLOW or GREEN",
+ "checks": {
+  "item 1 is needed": "^ITEM\\|\\s*1\\s*\\|\\s*GREEN",
+  "item 2 is needed": "^ITEM\\|\\s*2\\s*\\|\\s*GREEN",
+  "item 3 is not needed yet": "^ITEM\\|\\s*3\\s*\\|\\s*RED",
+  "item 4 is needed": "^ITEM\\|\\s*4\\s*\\|\\s*GREEN",
+  "item 5 is not needed yet": "^ITEM\\|\\s*5\\s*\\|\\s*RED",
+  "item 6 is needed": "^ITEM\\|\\s*6\\s*\\|\\s*GREEN",
+  "item 7 is not needed yet": "^ITEM\\|\\s*7\\s*\\|\\s*RED",
+  "item 8 is needed": "^ITEM\\|\\s*8\\s*\\|\\s*GREEN",
+  "item 9 is not needed yet": "^ITEM\\|\\s*9\\s*\\|\\s*RED",
+  "item 10 is needed": "^ITEM\\|\\s*10\\s*\\|\\s*GREEN",
+  "item 11 is not needed yet": "^ITEM\\|\\s*11\\s*\\|\\s*RED",
+  "item 12 is not needed yet": "^ITEM\\|\\s*12\\s*\\|\\s*RED",
+  "item 13 is needed": "^ITEM\\|\\s*13\\s*\\|\\s*GREEN",
+  "item 14 is needed": "^ITEM\\|\\s*14\\s*\\|\\s*GREEN",
+  "item 15 is not needed yet": "^ITEM\\|\\s*15\\s*\\|\\s*RED",
+  "item 16 is needed": "^ITEM\\|\\s*16\\s*\\|\\s*GREEN"
+ },
+ "written_by": "Claude Opus 5.5 wrote the files and the key on 2026-12-14, before the first run."
+}

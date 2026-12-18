@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# grip-mock-interview: deck, start, check, log, scorecard, follow-up, fog,
+# judge-prompt, merge, where.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/bin/grip-py" -P -m lib.mock_interview "$@"

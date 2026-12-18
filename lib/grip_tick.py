@@ -25,8 +25,17 @@ writes one JSON line per tick to ``logs/grip-tick.jsonl``. The checks:
 - ``ideation``    an ``/ultraideate`` shortlist (``logs/ultraideate-shortlists.jsonl``)
                   older than a day with no picks row carrying its ``run_id``
                   (``logs/ultraideate-picks.jsonl``): a round the operator never
-                  came back to. The report names the run id and the age, never
-                  the topic.
+                  came back to. The report names the run id and the age, and
+                  from the round's card (``lib/ultraideate_cards.py``, written
+                  when ``rank`` ran) what the round is about and its top three
+                  ideas, as cleaned and shielded excerpts. It used to name the
+                  run id and the age only, never the topic; V>> decided on
+                  2026-12-04 that a message must say what the ideas are. A round
+                  with no card says that no details were recorded for it. A
+                  round GRIP worked on by itself (a picks row with chooser
+                  "grip", written by the night runner) is closed: it is reported
+                  once as GRIP's own work, with its outcome, and never as
+                  waiting for the operator.
 - ``spend``       the weekly utilization per organization in
                   ``$HAL_HOME/logs/cache-loss-ledger.jsonl`` crossing a 0.05 step
                   upward. A step that falls is a weekly reset: it re-arms the
@@ -105,6 +114,7 @@ import tick_experiment  # noqa: E402
 import tick_grant  # noqa: E402
 import tick_throttle  # noqa: E402
 import grip_tick_plain  # noqa: E402
+import ultraideate_cards  # noqa: E402
 
 CLAUDE_DIR = get_claude_dir()
 LABEL = "com.grip.tick"
@@ -125,9 +135,22 @@ BUDGET_S = 20.0
 ACT_BUDGET_SHARE = 0.5
 AGENT_PREFIXES = ("com.grip.", "com.hal.", "com.codetonight.")
 IDEATION_THRESHOLD_S = 24 * 3600
+# V>>'s decision of 2026-12-04: a round nobody picked for this long stops showing as waiting. It is named
+# once, as expired (an "ideation-expired" finding, never escalated, never in the daily digest), on the first
+# tick that sees it expired, and stays pickable with /ultraideate picks; nothing is deleted. The record of
+# that notice is the tick state's ``expired_noticed``, which ``prune_reported`` never touches, so no list
+# leaves without its notice: not the backlog that expired before this rule, and not a list whose expiry
+# day passed while the tick was not running (V>>: no work may go lost). Seven days matches the ideas act's
+# default age limit, so a round neither nags nor can be worked on past it.
+IDEATION_EXPIRE_S = 7 * 86400
+# A round GRIP worked on by itself is reported while its picks row is younger than this: once as new, and
+# in at most one daily check-up after that.
+GRIP_WORKED_WINDOW_S = 24 * 3600
 ESCALATE_AFTER_S = 24 * 3600
 DIGEST_S = 24 * 3600
 ESCALATED_CHECKS = ("hitl", "ideation")
+# Findings sent once when new and never repeated, in a digest or an escalation.
+ONCE_ONLY_CHECKS = ("ideation-expired",)
 AT_FORMAT = "%Y-%m-%d %H:%MZ"
 DEFAULT_ORG = "default"
 
@@ -138,6 +161,10 @@ class Finding:
     check: str
     text: str
     age_s: Optional[float] = None  # how long the thing itself has been open, where the check knows
+    # What a message may say beyond ``text``, where the check knows more: an idea list's card
+    # (ultraideate_cards.detail), or {} when the round has no card. None when the check looked for
+    # nothing more. It is left out of the tick's log line, which repeats every five minutes.
+    detail: Optional[dict] = None
 
 
 @dataclass
@@ -164,10 +191,20 @@ class TickResult:
     def exit_code(self) -> int:
         return {"OVERRUN": 2, "ERROR": 2, "ACT": 1}.get(self.verdict, 0)
 
-    def to_dict(self) -> dict:
+    def to_dict(self, details: bool = False) -> dict:
+        """The tick as JSON. Each finding's ``detail`` is kept only when ``details`` is set (``--json``):
+        the log line leaves it out, so the excerpts are not copied into the log every five minutes."""
         d = asdict(self)
+        if not details:
+            for name in ("findings", "new", "escalated"):
+                d[name] = list(map(_without_detail, d[name]))
         d["verdict"] = self.verdict
         return d
+
+
+def _without_detail(finding: dict) -> dict:
+    finding.pop("detail", None)
+    return finding
 
 
 @dataclass
@@ -181,6 +218,7 @@ class Config:
     hypotheses: Path
     shortlists: Optional[Path] = None
     picks: Optional[Path] = None
+    rounds_dir: Optional[Path] = None  # the idea lists' round cards; None: a message names the id and the age only
     threshold_s: int = DEFAULT_THRESHOLD_S
     budget_s: float = BUDGET_S
     grants_dir: Optional[Path] = None   # the operator's signed grants; None: no act is ever granted
@@ -226,7 +264,8 @@ def default_config() -> Config:
                   log=CLAUDE_DIR / "logs" / "grip-tick.jsonl", ledger=ledger_path(),
                   hypotheses=CLAUDE_DIR / "learning" / "hypotheses.jsonl",
                   shortlists=CLAUDE_DIR / "logs" / "ultraideate-shortlists.jsonl",
-                  picks=CLAUDE_DIR / "logs" / "ultraideate-picks.jsonl", threshold_s=threshold,
+                  picks=CLAUDE_DIR / "logs" / "ultraideate-picks.jsonl",
+                  rounds_dir=CLAUDE_DIR / "state" / "ultraideate" / "rounds", threshold_s=threshold,
                   grants_dir=tick_grant.grants_dir(), grant_key=tick_grant.verifying_key_path(),
                   checkpoints_dir=tick_checkpoint.checkpoints_dir(),
                   throttle_flag=tick_throttle.flag_path(), experiments_dir=tick_experiment.experiments_dir(),
@@ -437,19 +476,93 @@ def _rows(lines: Iterable[str]) -> Iterator[dict]:
 
 
 def ideation_findings(shortlist_lines: Iterable[str], pick_lines: Iterable[str], now: float,
-                      threshold_s: int = IDEATION_THRESHOLD_S) -> List[Finding]:
-    """A shortlist older than the threshold whose run_id no picks row carries is a round nobody came back to."""
-    picked = {str(r.get("run_id")) for r in _rows(pick_lines) if r.get("run_id")}
+                      threshold_s: int = IDEATION_THRESHOLD_S,
+                      cards: Optional[Callable[[str], Optional[dict]]] = None,
+                      expire_s: int = IDEATION_EXPIRE_S,
+                      noticed: Optional[Iterable[str]] = None) -> List[Finding]:
+    """A shortlist older than the threshold whose run_id no picks row carries is a round nobody came back to.
+
+    A round GRIP worked on by itself (a picks row with chooser "grip") is closed as well. It is reported
+    once, as GRIP's own work, while that row is younger than GRIP_WORKED_WINDOW_S, and never as waiting
+    for the operator. A round unpicked for ``expire_s`` has expired: it is no longer waiting, and is an
+    "ideation-expired" finding until its run id is in ``noticed`` (the tick state's ``expired_noticed``,
+    filled once a message named it), so each expired round is named exactly once, whenever it expired.
+    ``cards`` reads a round's card detail by run id (``round_cards``): each finding then carries it as
+    ``detail``, or {} when the round has no card. Without ``cards`` no detail is looked for."""
+    operator, grip = _picks_by_chooser(pick_lines)
+    already_named = set(noticed or ())
     out = []
     for row in _rows(shortlist_lines):
         run_id, ts = str(row.get("run_id") or ""), row.get("ts")
-        if not run_id or run_id in picked or not isinstance(ts, (int, float)):
+        if not run_id or run_id in operator or not isinstance(ts, (int, float)):
+            continue
+        if run_id in grip:
+            out += _grip_worked(run_id, grip[run_id], now, cards)
             continue
         age = now - float(ts)
+        if age >= expire_s:
+            if run_id not in already_named:
+                out.append(Finding(f"ideation-expired:{run_id}", "ideation-expired",
+                                   f"ideation shortlist {run_id} expired after {expire_s // 86400} days without a pick",
+                                   age_s=age, detail=None if cards is None else (cards(run_id) or {})))
+            continue
         if age >= threshold_s:
+            detail = None if cards is None else (cards(run_id) or {})
             out.append(Finding(f"ideation:{run_id}", "ideation",
-                               f"ideation shortlist {run_id} has waited {age / 3600:.0f} h for a pick", age_s=age))
+                               f"ideation shortlist {run_id} has waited {age / 3600:.0f} h for a pick", age_s=age,
+                               detail=detail))
     return out
+
+
+def _picks_by_chooser(pick_lines: Iterable[str]) -> Tuple[set, Dict[str, dict]]:
+    """The run ids the operator picked from, and GRIP's own picks row for each round GRIP worked on. A row
+    without ``chooser`` is the operator's: every row before GRIP recorded its own picks is."""
+    operator, grip = set(), {}
+    for row in _rows(pick_lines):
+        if not row.get("run_id"):
+            continue
+        if row.get("chooser") == "grip":
+            grip[str(row["run_id"])] = row
+        else:
+            operator.add(str(row["run_id"]))
+    return operator, grip
+
+
+_OUTCOME_WORDS = {"opened-draft-pr": "opened a draft pull request", "no-change": "changed nothing"}
+
+
+def _grip_worked(run_id: str, row: dict, now: float,
+                 cards: Optional[Callable[[str], Optional[dict]]]) -> List[Finding]:
+    """The one report of a round GRIP worked on, while its picks row is young; its card says the outcome."""
+    ts = row.get("ts")
+    if not isinstance(ts, (int, float)) or now - float(ts) > GRIP_WORKED_WINDOW_S:
+        return []
+    detail = None if cards is None else (cards(run_id) or {})
+    outcome = (detail or {}).get("outcome") or {}
+    action = str(outcome.get("action") or "")
+    words = _OUTCOME_WORDS.get(action) or (f"stopped at {outcome.get('gate')}" if action == "blocked" and
+                                           outcome.get("gate") else "outcome not recorded")
+    return [Finding(f"grip-ideas:{run_id}", "grip-ideas", f"GRIP worked on idea list {run_id} ({words})",
+                    age_s=now - float(ts), detail=detail)]
+
+
+def round_cards(rounds_dir: Optional[Path]) -> Optional[Callable[[str], Optional[dict]]]:
+    """How ``ideation_findings`` reads a round's card: the detail a message may carry, cleaned and passed
+    through the redaction shield again on every read, so what is sent is checked when it is sent. None
+    when no card folder is configured. The shield is loaded once per tick, on the first card read."""
+    if rounds_dir is None:
+        return None
+    loaded: Dict[str, ultraideate_cards.Shield] = {}
+
+    def shield(texts):
+        if "shield" not in loaded:
+            loaded["shield"] = ultraideate_cards.load_shield()
+        return loaded["shield"](texts)
+
+    def read(run_id: str) -> Optional[dict]:
+        card = ultraideate_cards.read(rounds_dir, run_id)
+        return None if card is None else ultraideate_cards.detail(card, shield=shield)
+    return read
 
 
 def grant_findings(cfg: Config, state: dict, now: float) -> List[Finding]:
@@ -584,6 +697,7 @@ def load_state(path: Path) -> dict:
     except (OSError, ValueError):
         state = {}
     state.setdefault("reported", {})
+    state.setdefault("expired_noticed", {})
     state.setdefault("spend_steps", {})
     state.setdefault("full_scan_at", 0.0)
     state.setdefault("hitl_cache", {})
@@ -616,6 +730,14 @@ def save_state(path: Path, state: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, sort_keys=True, separators=(",", ":")), encoding="utf-8")  # compact: the cache has one entry per transcript
     os.replace(tmp, path)
+
+
+def note_expired(state: dict, sent: List[Finding], at: str) -> None:
+    """Record every expired idea list a delivered message named, so it is never named again. Kept apart
+    from ``reported``, which ``prune_reported`` forgets after REPORTED_KEEP_S."""
+    for f in sent:
+        if f.check == "ideation-expired":
+            state.setdefault("expired_noticed", {})[f.key.split(":", 1)[1]] = at
 
 
 def split_new(findings: List[Finding], state: dict) -> List[Finding]:
@@ -664,11 +786,13 @@ def due_escalations(findings: List[Finding], state: dict, now: float) -> List[Fi
 
 
 def digest_due(findings: List[Finding], state: dict, now: float) -> Optional[List[Finding]]:
-    """Once a day: every finding already reported and still true, or an empty list when nothing is open; None when not due."""
+    """Once a day: every finding already reported and still true, or an empty list when nothing is open; None when not due.
+    An expired idea list is a one-time notice, never an open item, so the digest leaves it out (V>>'s decision of
+    2026-12-04: it is named once; Codex on GRIP#10403)."""
     last = state.get("digest_at")
     if last is not None and now - float(last) < DIGEST_S:
         return None
-    return [f for f in findings if f.key in state["reported"]]
+    return [f for f in findings if f.key in state["reported"] and f.check not in ONCE_ONLY_CHECKS]
 
 
 def notify_mac(title: str, body: str) -> bool:
@@ -850,7 +974,8 @@ def collect(cfg: Config, now: float, state: dict, errors: Dict[str, str]) -> Tup
     findings += _guard("grant", lambda: grant_findings(cfg, state, now), errors)
     if cfg.shortlists is not None and cfg.picks is not None:
         findings += _guard("ideation", lambda: ideation_findings(
-            _read_text(cfg.shortlists).splitlines(), _read_text(cfg.picks).splitlines(), now), errors)
+            _read_text(cfg.shortlists).splitlines(), _read_text(cfg.picks).splitlines(), now,
+            cards=round_cards(cfg.rounds_dir), noticed=state.get("expired_noticed") or {}), errors)
     weekly: Dict[str, float] = {}
     findings += _guard("spend", lambda: _read_weekly(cfg.ledger, weekly), errors)
     if cfg.cert_registry is not None:
@@ -1247,6 +1372,7 @@ def run(cfg: Config, now: Optional[float] = None) -> TickResult:
     if reported:
         for f in new:
             state["reported"][f.key] = at
+        note_expired(state, new, at)
     state["pending"] = [] if reported else [asdict(f) for f in new]  # undelivered findings outlive their evidence
     if state.get("digest_at") is None:
         state["digest_at"] = now  # the day starts at install; the first digest is a day later
@@ -1339,7 +1465,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         if not cfg.dry_run:
             release_lock(cfg.lock)
     if not (args.quiet and result.verdict == "QUIET"):
-        print(json.dumps(result.to_dict(), indent=1) if args.json else render(result))
+        print(json.dumps(result.to_dict(details=True), indent=1) if args.json else render(result))
     if args.quiet and result.verdict == "ACT":
         return 0  # under launchd, exit 1 would make the next tick report this one as a failed agent
     return result.exit_code

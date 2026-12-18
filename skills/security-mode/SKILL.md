@@ -2,7 +2,6 @@
 name: security-mode
 description: Routes security auditing through STRIDE, OWASP, and DREAD frameworks. Use when /mode security is active.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode security

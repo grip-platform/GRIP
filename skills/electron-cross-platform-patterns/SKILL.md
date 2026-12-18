@@ -5,7 +5,6 @@ description: >
   URL whitelisting, navigation guards, tray management, platform detection.
   Extracted from A>> (Andre)'s TWR and google-vibe-os projects.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /electron-patterns

@@ -37,4 +37,4 @@ def targets() -> list[Target]:
 
 def checks() -> list[Check]:
     home = _hal_home()
-    return [Check(f"{NAME}::home", (home / "HAPPI.md").exists(), str(home))]
+    return [Check(f"{NAME}::home", (home / "happi.md").exists(), str(home))]

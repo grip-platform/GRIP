@@ -2,7 +2,6 @@
 name: converge
 description: Universal convergence loop for any task. Iteratively improves output until criterion met or max_depth reached. The command IS the pattern it implements.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - "/converge"

@@ -2,7 +2,6 @@
 name: mcp-surface-protocol
 description: Surface-aware rendering protocol for Web/Mobile. Instructs AI to proxy GRIP MCP tool output through native Anthropic tools and artifacts when on surfaces without iframe support.
 status: Active
-effort: medium
 version: 2.0.0
 priority: PARAMOUNT
 triggers:

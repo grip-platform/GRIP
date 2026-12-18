@@ -37,6 +37,25 @@ Loaded automatically into every session's system prompt. Zero-cost access.
 
 MEMORY.md is capped at 200 lines in the system prompt. Keep it concise.
 
+GRIP keeps it within 195 lines and 24,000 characters at session start and on `/save`
+(`lib/memory_index_archive.py`). When it is full, the pointers it has no room for move,
+word for word, to `MEMORY-archive-<UTC date>-cut-by-the-size-cap.md` in the same folder,
+and `MEMORY-archives.md` lists that file. No record is deleted, and
+`~/.claude/logs/memory-truncation.jsonl` says which records moved and where.
+
+These pointers move first, and in each group the one whose record was changed longest ago:
+
+1. Pointers whose record file is gone.
+2. Pointers to project and reference notes that were last changed more than three days
+   ago. A session finds such a note when it searches for its topic (`/recall`).
+3. All other pointers, such as those to feedback. A session has to see a ruling without
+   knowing that there is one, and no search reads a record marked `private: true`.
+
+To bring a pointer back, copy its line to MEMORY.md and save its record again. Where the
+line stands makes no difference. The record was just saved, so the line is one of the last
+to move. A record that must reach every session whatever its age belongs in the pinned
+block (`rules/binding-memory-records.md`).
+
 ```
 # Good: concise, actionable
 ### Zustand v5 Infinite Loop

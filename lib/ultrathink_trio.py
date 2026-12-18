@@ -6,6 +6,12 @@ DeepSeek v4 Pro in parallel and reasoning together, and debating and
 falsifying ... Remember RAILLM ... In this case the same applied. Going from
 SOTA frontier models -> replacing one, or go one level lower -> etc."
 
+V>> 2026-12-13: Gemini 4 Carbon replaces DeepSeek v4 Pro as the third seat.
+As read on 2026-12-11, Carbon scored 64.5% on Terminal-Bench 2.1 and 94.2% on
+ARC-AGI-2, and DeepSeek v4 Pro scored 6.67% (rank 52 of 58); DeepSeek's
+prepaid account also answered HTTP 402 on 2026-12-12. DeepSeek's rungs stay
+below Carbon as the seat's fallbacks.
+
 WHAT "ALWAYS" MEANS HERE (an interpretation, stated so V>> can overrule it):
 whenever /ultrathink DELIBERATES -- an explicit ``/ultrathink <question>``, or a
 deliberate library call from another skill. It does not mean a three-model
@@ -111,6 +117,11 @@ def model_vendor(model: str) -> str:
 PAID_OPT_IN = "GRIP_CODEX_ALLOW_PAID"
 
 
+#: The transports that take a read bound. A chat rung cannot: roundtable._chat_call
+#: has no timeout to pass, so a bound there would be ignored without a word.
+_BOUNDED_TRANSPORTS = frozenset({"claude-p", "codex", "hal", "council"})
+
+
 @dataclass(frozen=True)
 class Rung:
     """One step of a seat's fallback ladder."""
@@ -121,13 +132,20 @@ class Rung:
     target: str = ""        # endpoint / registry name, for the chat transports
     requires_key: str = ""  # provider whose API key must resolve before a call
     opt_in: str = ""        # variable that must be "1" before this rung may run
+    timeout_s: int = 0      # read bound for this rung; 0 keeps its transport's bound
+    max_out: int = 0        # output cap the hal transport sends; 0 sends none (HAL's default)
+
+    def __post_init__(self) -> None:
+        if self.timeout_s and self.transport not in _BOUNDED_TRANSPORTS:
+            raise ValueError(f"rung {self.label}: the {self.transport} transport takes no "
+                             "read bound, so timeout_s would be ignored")
 
     @property
     def vendor(self) -> str:
         return model_vendor(self.model)
 
 
-DEFAULT_SEATS = ("fable", "astra", "deepseek")
+DEFAULT_SEATS = ("fable", "astra", "carbon")
 
 #: The per-seat RAILLM ladders. The Fable seat stops at Opus 5.5: there is no
 #: third Anthropic rung, and an Anthropic seat never falls to another vendor
@@ -148,11 +166,23 @@ LADDER: dict[str, tuple[Rung, ...]] = {
         # Gemini 4 Carbon replaced 3.1 Pro on this rung on 2026-11-26 (V>>).
         Rung("gemini-carbon", "gemini-4-carbon", "council", target="gemini-carbon"),
     ),
-    "deepseek": (
+    # Gemini 4 Carbon took this seat from DeepSeek v4 Pro on 2026-12-13 (V>>);
+    # the former seat's four rungs stay below it, in their old order.
+    "carbon": (
+        Rung("gemini-carbon", "gemini-4-carbon", "council", target="gemini-carbon"),
         Rung("deepseek-v4-pro", "deepseek/deepseek-v4-pro", "hal"),
         Rung("deepseek-flash", "deepseek/deepseek-flash", "hal"),
         Rung("groq-gpt-oss-120b", "openai/gpt-oss-120b", "council", target="groq"),
         Rung("gemini-flash", "gemini-3.5-flash-lite", "council", target="gemini"),
+    ),
+    # Not a default seat: /meeting-minds (lib/meeting_minds.py) seats it fourth.
+    # Kimi K3.1 Pro scored 59.7% on Terminal-Bench 2.1 (read 2026-12-11). Its
+    # normal tier timed out through HAL that day and its highspeed tier took
+    # 492-628 s on a 6.6 KB build prompt, past HAL's 240 s, so both rungs wait
+    # as long as the Claude seat does. Metered on the Moonshot API.
+    "kimi": (
+        Rung("kimi-k3.1-pro-highspeed", "moonshot/kimi-k3.1-pro-highspeed", "hal", timeout_s=900),
+        Rung("kimi-k3.1-pro", "moonshot/kimi-k3.1-pro", "hal", timeout_s=900),
     ),
 }
 
@@ -198,8 +228,8 @@ class UltrathinkUnavailable(RoundtableUnavailableError):
 #: Read bound per transport, seconds. Astra at max effort took 3m10s for one
 #: answer on 2026-10-03, and a debate prompt is longer, so Codex gets headroom.
 #: The Claude seat gets more: on 2026-11-11 a text-only Fable 5.2 call on a
-#: /connect design question took 663 seconds at the effort settings.json sets
-#: (CLAUDE_CODE_EFFORT_LEVEL=max), and at 300 seconds all three Anthropic rungs
+#: /connect design question took 663 seconds at max effort, the level of every seat
+#: until 2026-12-13 (high since then), and at 300 seconds all three Anthropic rungs
 #: (Fable 5.2, Fable 5.1, Opus 5.5) timed out on the same question twice.
 _TIMEOUT_S = {"claude-p": 900, "codex": 600, "hal": 240, "council": 180}
 
@@ -238,7 +268,8 @@ def _claude_p(rung: Rung, prompt: str) -> tuple[str, str]:
     base = sc.SUBPROCESS_SPEAKERS["fable"]
     argv = list(base["argv"])
     argv[argv.index("--model") + 1] = rung.model
-    return _spawn({**base, "argv": argv, "model": rung.model}, prompt, _TIMEOUT_S["claude-p"])
+    return _spawn({**base, "argv": argv, "model": rung.model}, prompt,
+                  rung.timeout_s or _TIMEOUT_S["claude-p"])
 
 
 def _codex(rung: Rung, prompt: str) -> tuple[str, str]:
@@ -246,7 +277,7 @@ def _codex(rung: Rung, prompt: str) -> tuple[str, str]:
     from lib import sovereign_council as sc
 
     spec = {**sc.SUBPROCESS_SPEAKERS["codex"], "model": rung.model}
-    return _spawn(spec, prompt, _TIMEOUT_S["codex"])
+    return _spawn(spec, prompt, rung.timeout_s or _TIMEOUT_S["codex"])
 
 
 def _key_resolves(provider: str) -> bool:
@@ -267,7 +298,9 @@ def _hal(rung: Rung, prompt: str) -> tuple[str, str]:
         raise RungSkipped(f"no {rung.requires_key} API key resolves")
     from lib.hal_llm_adapter import _query_grip_infer
 
-    result = _query_grip_infer(prompt, model=rung.model, timeout_s=_TIMEOUT_S["hal"])
+    cap = {"max_tokens": rung.max_out} if rung.max_out else {}  # no cap: the call is as before
+    result = _query_grip_infer(prompt, model=rung.model,
+                               timeout_s=rung.timeout_s or _TIMEOUT_S["hal"], **cap)
     if not result:
         raise SeatCallError(
             f"HAL gave no answer for {rung.model} (pin refused, provider error, or HAL unreachable)")
@@ -284,6 +317,13 @@ def _chat(rung: Rung, prompt: str) -> tuple[str, str]:
     return res["text"], str(res.get("model") or rung.model)
 
 
+def council_max_tokens(target: str) -> int:
+    """The output cap a council rung sends for ``target``."""
+    from lib import sovereign_council as sc
+
+    return sc.speaker_max_tokens(target, _COUNCIL_MAX_TOKENS)
+
+
 def _council(rung: Rung, prompt: str) -> tuple[str, str]:
     """A registry seat through sovereign_council.provider_call.
 
@@ -297,9 +337,13 @@ def _council(rung: Rung, prompt: str) -> tuple[str, str]:
     """
     from lib import sovereign_council as sc
 
-    timeout = max(_TIMEOUT_S["council"], sc.read_timeout_for(rung.target))
+    timeout = max(_TIMEOUT_S["council"], rung.timeout_s or sc.read_timeout_for(rung.target))
+    # A seat the council gives its own output floor keeps it here: Gemini 4
+    # Carbon spends its budget reasoning before it writes, and on 2026-12-11 an
+    # 8,192-token cap returned it empty. The council's floor for it is 32,768.
+    max_tokens = council_max_tokens(rung.target)
     res = sc.provider_call(rung.target, [{"role": "user", "content": prompt}], time.time(),
-                           max_tokens=_COUNCIL_MAX_TOKENS, timeout=timeout)
+                           max_tokens=max_tokens, timeout=timeout)
     text = str(res.get("text") or "")
     if not res.get("ok") or text.startswith(_EMPTY_200):
         raise SeatCallError(text[:300] or "no output")
@@ -316,6 +360,12 @@ LIVE_TRANSPORTS: dict[str, Callable] = {
     "chat": _chat,
     "council": _council,
 }
+
+
+def resolve_transports(transports=None) -> dict:
+    """The transport map a ladder calls through: the live one, or the caller's (see
+    _resolve_transports). Public for the /connect coders and the team run's meter."""
+    return _resolve_transports(transports)
 
 
 def _resolve_transports(transports) -> dict:
@@ -352,12 +402,71 @@ def _known_vendor(model: str) -> Optional[str]:
     return None if vendor == bare and bare not in VENDOR else vendor
 
 
+#: A reply that is only tool-call markup is not a position. A ``claude -p`` seat with
+#: no tools can print the calls it meant to make as text: on 2026-12-11 the Opus 5.5
+#: rung standing in for a capped Fable seat returned two Bash invocations and nothing
+#: else, the trio counted it as an answer, and the council rested on one real plan.
+_TOOL_CALL_BLOCK_RE = re.compile(r"<(?:\w+:)?invoke\b.*?</(?:\w+:)?invoke>", re.S | re.I)
+#: A reply cut off inside a call opens that call on its own line, and nothing closes
+#: it. The call must start a line, follow fewer than 25 words, and sit outside a code
+#: fence, so an answer that quotes an unclosed tag mid-sentence ("the seat returned
+#: `<invoke` and stopped") or shows one in a fenced example still counts. Unlike the
+#: block rule, this fires with no complete block at all, so it leans toward discarding:
+#: a wrong discard costs one fallback rung, but a wrong accept puts a non-answer in the
+#: quorum, which is the failure this guard exists for.
+_OPEN_CALL_LINE_RE = re.compile(
+    r"^[ \t]*(?:<(?:\w+:)?function_calls>\s*)?<(?:\w+:)?invoke\b", re.M | re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+_MIN_PROSE_WORDS = 25
+#: A Markdown code fence: three or more backticks or tildes at the start of a line,
+#: indented by at most three spaces (CommonMark), and the rest of that line.
+_FENCE_LINE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$", re.M)
+
+
+def _inside_fence(text: str) -> bool:
+    """True when ``text`` ends inside an open code fence. A fence closes only on a
+    line of the same character, at least as long as the line that opened it, with
+    nothing but spaces after it: a closing fence carries no info string (CommonMark)."""
+    opener = ""
+    for found in _FENCE_LINE_RE.finditer(text):
+        mark, rest = found.group(1), found.group(2)
+        if not opener:
+            opener = mark
+        elif mark[0] == opener[0] and len(mark) >= len(opener) and not rest.strip():
+            opener = ""
+    return bool(opener)
+
+
+def _opens_a_cut_off_call(rest: str) -> bool:
+    """True when ``rest``, the reply with its complete calls removed, is a short
+    preface and then a call that never closes."""
+    found = _OPEN_CALL_LINE_RE.search(rest)
+    if found is None:
+        return False
+    before = rest[:found.start()]
+    return not _inside_fence(before) and len(_TAG_RE.sub(" ", before).split()) < _MIN_PROSE_WORDS
+
+
+def _is_tool_markup_only(text: str) -> bool:
+    """True when ``text`` is tool-call markup, not an answer: complete call blocks with
+    fewer than 25 words outside them, or a short preface and a call cut off before it
+    closes."""
+    rest, blocks = _TOOL_CALL_BLOCK_RE.subn(" ", text)
+    if _opens_a_cut_off_call(rest):
+        return True
+    if not blocks:
+        return False
+    return len(_TAG_RE.sub(" ", rest).split()) < _MIN_PROSE_WORDS
+
+
 def _judge_answer(rung: Rung, out, seconds: float) -> _Outcome:
-    """Accept an answer only if it has text and a KNOWN different vendor did not serve it."""
+    """Accept an answer only if it has prose and a KNOWN different vendor did not serve it."""
     text, served = (out, rung.model) if isinstance(out, str) else (out[0], out[1] or rung.model)
     text = str(text or "").strip()
     if not text:
         return _Outcome("failed", reason="empty answer", seconds=seconds)
+    if _is_tool_markup_only(text):
+        return _Outcome("failed", reason="tool-call markup, not an answer", seconds=seconds)
     served_vendor = _known_vendor(str(served))
     if served_vendor and served_vendor != rung.vendor:
         return _Outcome("failed", seconds=seconds,
@@ -611,6 +720,9 @@ def _disagreement_lines(core: dict) -> str:
     if not core["falsifications"]:
         lines.append("- round 2 did not run, so no seat has tested another; weigh them yourself.")
         return "\n".join(lines)
+    if len(core["falsifications"]) < 2:
+        lines.append(f"- ROUND 2 IS SHORT OF QUORUM: only {len(core['falsifications'])} seat tested "
+                     "the others, so no test below has been cross-checked.")
     for target in core["positions"]:
         verdicts = {s: verdict_of(t[target])
                     for s, t in core["falsifications"].items() if target in t}  # O(1): three seats

@@ -2,7 +2,6 @@
 name: legal-mode
 description: Orchestrates legal-ops dual-track workflows with jurisdiction awareness, quality gates, and the GRASP provenance gate — every legal deliverable that cites authority ships with a signed, self-verifiable legal receipt (never file a red). Use when /mode legal is active and legal document work begins.
 status: Active
-effort: medium
 version: 2.2.0
 triggers:
   - /mode legal

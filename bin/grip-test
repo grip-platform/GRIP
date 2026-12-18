@@ -86,4 +86,6 @@ if [[ ! -x "$VENV_PY" ]]; then
 fi
 
 echo "[grip-test] $VENV_PY" >&2
+# A repository's tests read files as they do without GRIP, so GRIP's own text switch ends here.
+if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
 exec "$VENV_PY" -m pytest "$@"

@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""harness-fleet-updater — nightly one-shot update of every AI harness on this machine.
+
+Registry-driven (config/harness-update-registry.json). Fail-soft per harness:
+one failure never blocks the rest. A harness whose process is running is
+SKIPPED (fail-safe bias: never update a live harness; the next night retries).
+
+Usage:
+  bin/harness-fleet-updater            # full run (what launchd runs at 02:00)
+  bin/harness-fleet-updater --now      # full run, explicit override
+  bin/harness-fleet-updater --dry-run  # detect + plan only; changes nothing,
+                                       #   including the last-run report
+  bin/harness-fleet-updater --only <name>   # exactly one harness
+  bin/harness-fleet-updater --status   # report from the last real run
+
+Unknown flags are refused (exit 2) — a typo can never turn a preview into a
+live fleet update. The launchd agent com.grip.harness-fleet-updater fires
+daily at 02:00; if the Mac was asleep it fires on wake (missed calendar jobs
+run at wake), so the morning always starts with the freshest harnesses the
+quiet window allowed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+REGISTRY = CLAUDE_DIR / "config" / "harness-update-registry.json"
+LOGDIR = CLAUDE_DIR / "logs" / "harness-fleet-updater"
+LOCKDIR = Path(os.environ.get("TMPDIR", "/tmp")) / "harness-fleet-updater.lock"
+REPORT = LOGDIR / "latest.md"
+PER_HARNESS_TIMEOUT = 900  # seconds
+LOCK_STALE_AFTER = 28800  # seconds = 8h: above the plist's 23000s worst-case TimeOut,
+                          # so a legitimate slow night can never be mistaken for a
+                          # crashed one. A live run additionally heartbeats its pid
+                          # file every harness (mtime refresh), so staleness is
+                          # measured from the last activity, not the start.
+VALID_KINDS = {"brew-cask", "brew-formula", "npm", "git", "native", "run"}
+QUIET_START, QUIET_END = 0, 6    # quiet window: local hour in [QUIET_START, QUIET_END)
+WAKE_CATCHUP_END = 9            # launchd catch-up-on-wake may proceed until this hour;
+                                # beyond it the gate refuses even with the marker — a
+                                # missed 02:00 fire must never run the fleet at 14:00
+
+# --------------------------------------------------------------------------- #
+# CLI                                                                         #
+# --------------------------------------------------------------------------- #
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(
+        prog="harness-fleet-updater",
+        description="Nightly one-shot update of every AI harness on this machine.",
+    )
+    ap.add_argument("--dry-run", action="store_true",
+                    help="detect + plan only; change nothing (not even the report)")
+    ap.add_argument("--now", action="store_true",
+                    help="full run, explicit override of the quiet-window assumption")
+    ap.add_argument("--only", metavar="NAME",
+                    help="update exactly one harness from the registry")
+    ap.add_argument("--status", action="store_true",
+                    help="print the report from the last real run and exit")
+    return ap.parse_args(argv)
+
+
+# --------------------------------------------------------------------------- #
+# Lock                                                                        #
+# --------------------------------------------------------------------------- #
+def acquire_lock(lockdir: Path, stale_after: int = LOCK_STALE_AFTER) -> bool:
+    """mkdir lock; a stale lock (crashed run) is stolen after stale_after s."""
+    try:
+        lockdir.mkdir()
+    except FileExistsError:
+        try:
+            age = time.time() - (lockdir / "pid").stat().st_mtime
+        except OSError:
+            age = stale_after + 1
+        if age <= stale_after:
+            return False
+        shutil.rmtree(lockdir, ignore_errors=True)
+        lockdir.mkdir()
+    (lockdir / "pid").write_text(str(os.getpid()))
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Process guards (fail-safe bias: skip, never update a live harness)          #
+# --------------------------------------------------------------------------- #
+def _pgrep(args: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(["pgrep"] + args, capture_output=True)
+
+
+def ancestor_pids() -> set[int]:
+    """Our own PID and every ancestor — pgrep patterns must never self-match."""
+    pids = {os.getpid()}
+    pid = os.getppid()
+    while pid > 1 and pid not in pids:
+        pids.add(pid)
+        try:
+            out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                                 capture_output=True, text=True).stdout
+            pid = int(out.split()[-1])
+        except Exception:
+            break
+    return pids
+
+
+def is_running(names: list[str], pgrep_fn=_pgrep, exclude: set[int] | None = None) -> bool:
+    exclude = exclude if exclude is not None else ancestor_pids()
+    for n in names:
+        if pgrep_fn(["-x", n]).returncode == 0:
+            return True
+        r = pgrep_fn(["-f", rf"(^|[/ ]){re.escape(n)}([/ ]|$)"])
+        if r.returncode == 0:
+            hits = [int(p) for p in r.stdout.decode(errors="replace").split() if p.isdigit()]
+            if any(p not in exclude for p in hits):
+                return True
+    return False
+
+
+def pgrep_hit(pattern: str) -> bool:
+    """Full-cmdline pattern match excluding our own process tree."""
+    r = _pgrep(["-f", pattern])
+    if r.returncode != 0:
+        return False
+    hits = [int(p) for p in r.stdout.decode(errors="replace").split() if p.isdigit()]
+    return any(p not in ancestor_pids() for p in hits)
+
+
+def port_listening(port: int) -> bool:
+    """True when something LISTENS on the port. Missing/unusable lsof returns
+    True — fail-CLOSED: the doctrine is 'never update under a live gateway',
+    and an unprovable guard must skip, never proceed (the skill calls this
+    gate hard, never relax)."""
+    try:
+        r = subprocess.run(["lsof", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+
+# --------------------------------------------------------------------------- #
+# Registry                                                                    #
+# --------------------------------------------------------------------------- #
+def registry_load(path: Path) -> list[dict]:
+    reg = json.loads(Path(path).read_text())["harnesses"]
+    names = set()
+    for h in reg:
+        name = h.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("harness entry missing a name")
+        if name in names:
+            raise ValueError(f"duplicate harness name: {name}")
+        names.add(name)
+        if h.get("kind") not in VALID_KINDS:
+            raise ValueError(f"{name}: unknown kind {h.get('kind')!r}")
+        if h.get("kind") == "native" and not h.get("update_cmd"):
+            raise ValueError(f"{name}: native kind needs a non-empty update_cmd")
+        if h.get("kind") == "run" and not h.get("cmds"):
+            raise ValueError(f"{name}: run kind needs a non-empty cmds list")
+        if h.get("kind") in ("npm", "brew-cask", "brew-formula") and not h.get("pkg"):
+            raise ValueError(f"{name}: {h['kind']} kind needs a non-empty pkg")
+        if h.get("kind") == "git" and not h.get("dir"):
+            raise ValueError(f"{name}: git kind needs a non-empty dir")
+    return reg
+
+
+# --------------------------------------------------------------------------- #
+# Runners + version probes                                                    #
+# --------------------------------------------------------------------------- #
+def run_ok(cmd: list[str], cwd: Path | None = None,
+           timeout: int = PER_HARNESS_TIMEOUT) -> bool:
+    if not cmd:
+        return False
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def _out(cmd: list[str], cwd: Path | None = None) -> str:
+    try:
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                              timeout=PER_HARNESS_TIMEOUT).stdout.strip()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def npm_root() -> str:
+    return _out(["npm", "root", "-g"])
+
+
+def npm_root_cached() -> str:
+    """Memoised npm root: one shell-out for the whole run, not one per harness."""
+    if not hasattr(npm_root_cached, "_v"):
+        npm_root_cached._v = npm_root()
+    return npm_root_cached._v
+
+
+def npm_version(root: str, pkg: str) -> str:
+    p = Path(root) / pkg / "package.json"
+    if not p.exists():
+        return ""
+    return _out(["node", "-e", "console.log(require(process.argv[1]).version)", str(p)])
+
+
+def installed(kind: str, pkg: str, bin_: str, d: Path) -> bool:
+    try:
+        if kind in ("brew-cask", "brew-formula"):
+            return subprocess.run(["brew", "list", pkg], capture_output=True,
+                                  timeout=PER_HARNESS_TIMEOUT).returncode == 0
+        if kind == "npm":
+            return (Path(npm_root_cached()) / pkg / "package.json").exists()
+        if kind == "git":
+            return (d / ".git").exists()
+        if kind == "native":
+            return shutil.which(bin_) is not None
+        return True  # run
+    except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired):
+        return False
+
+
+def version_of(kind: str, pkg: str, bin_: str, d: Path) -> str:
+    if kind in ("brew-cask", "brew-formula"):
+        out = _out(["brew", "list", "--versions", pkg])
+        return out.split()[-1] if out.split() else "?"
+    if kind == "npm":
+        return npm_version(npm_root_cached(), pkg) or "?"
+    if kind == "git":
+        out = _out(["git", "-C", str(d), "rev-parse", "--short", "HEAD"])
+        return out or "?"
+    if kind == "native":
+        try:
+            out = _out([bin_, "--version"])
+            return out.splitlines()[0] if out else "?"
+        except Exception:
+            return "?"
+    return "?"
+
+
+# --------------------------------------------------------------------------- #
+# The run                                                                     #
+# --------------------------------------------------------------------------- #
+def run(args: argparse.Namespace, registry: list[dict]) -> dict[str, int]:
+    LOGDIR.mkdir(parents=True, exist_ok=True)
+    TS = time.strftime("%Y%m%d-%H%M%S")
+    LOG = LOGDIR / f"run-{TS}.log"
+    LOGFP = LOG.open("a")
+
+    def say(msg: str) -> None:
+        line = f"[{time.strftime('%F %T')}] {msg}"
+        print(line)
+        LOGFP.write(line + "\n")
+        LOGFP.flush()
+
+    say(f"harness-fleet-updater run {TS} (dry-run={int(args.dry_run)})")
+    nroot = npm_root_cached()
+    if not nroot:
+        say("WARN                npm root unavailable — npm entries will report not-installed")
+
+    counts = {"updated": 0, "noop": 0, "skipped": 0, "notinst": 0, "failed": 0}
+
+    for h in registry:
+        name, kind = h["name"], h["kind"]
+        if args.only and name != args.only:
+            continue
+        pkg, bin_, update_cmd = h.get("pkg", ""), h.get("bin", ""), h.get("update_cmd", "")
+        d = Path(str(h.get("dir", ""))).expanduser()
+        deps = h.get("deps", "")
+        procs = h.get("procs", [])
+        skip_procs = h.get("skip_if_procs", [])
+        skip_ports = h.get("skip_if_ports", [])
+        cmds = h.get("cmds", [])
+
+        # heartbeat: a live run never looks stale to a would-be lock thief
+        try:
+            (LOCKDIR / "pid").write_text(str(os.getpid()))
+        except OSError:
+            pass
+
+        try:
+            if not installed(kind, pkg, bin_, d):
+                hint = ""
+                if kind in ("brew-cask", "brew-formula"):
+                    info = _out(["brew", "info", pkg]).splitlines()
+                    hint = f" — brew says: {info[0][:80]}" if info else ""
+                elif kind == "npm":
+                    latest = _out(["npm", "view", pkg, "version"])
+                    hint = f" — npm registry says latest is {latest}" if latest else ""
+                say(f"SKIP-NOT-INSTALLED  {name}{hint}")
+                counts["notinst"] += 1
+                continue
+
+            running = is_running(procs) if procs else False
+            running = running or any(pgrep_hit(p) for p in skip_procs)
+            running = running or any(port_listening(p) for p in skip_ports)
+            if running:
+                say(f"SKIP-RUNNING        {name} (live process detected)")
+                counts["skipped"] += 1
+                continue
+
+            if kind == "git":
+                if _out(["git", "-C", str(d), "status", "--porcelain"]).strip():
+                    say(f"SKIP-DIRTY-TREE     {name} ({d} has uncommitted changes)")
+                    counts["skipped"] += 1
+                    continue
+
+            before = version_of(kind, pkg, bin_, d) if kind != "run" else h.get("label", "n/a")
+
+            if args.dry_run:
+                say(f"WOULD-UPDATE        {name}  ({before} -> latest)")
+                continue
+
+            if kind == "run":
+                gd = Path.home() / ".grip" if (Path.home() / ".grip").is_dir() else CLAUDE_DIR
+                ok = True
+                for c in cmds:
+                    c = c.replace("__GRIPDIR__", str(gd))
+                    if not run_ok(c.split(), cwd=gd):
+                        ok = False
+                        break
+                if ok:
+                    say(f"OK                  {name}  ({before} -> done)")
+                    counts["updated"] += 1
+                else:
+                    say(f"FAIL                {name}  (command {c!r} declined — see its log)")
+                    counts["failed"] += 1
+                continue
+
+            if kind == "git":
+                head_before = _out(["git", "-C", str(d), "rev-parse", "HEAD"])
+                if not run_ok(["git", "-C", str(d), "pull", "--ff-only"]):
+                    say(f"FAIL                {name}  (pull --ff-only refused: diverged or network)")
+                    counts["failed"] += 1
+                    continue
+                changed = _out(["git", "-C", str(d), "diff", "--name-only", head_before, "HEAD"])
+                if deps and re.search(r"package\.json|pnpm-lock\.yaml|package-lock\.json", changed):
+                    if not run_ok(deps.split(), cwd=d):
+                        say(f"FAIL-DEPS           {name}  (pulled, but {deps} failed)")
+                        counts["failed"] += 1
+                        continue
+                after = version_of(kind, pkg, bin_, d)
+                if after != before:
+                    say(f"UPDATED             {name}  ({before} -> {after})")
+                    counts["updated"] += 1
+                else:
+                    say(f"OK-NOOP             {name}  (already latest: {before})")
+                    counts["noop"] += 1
+                continue
+
+            if kind == "brew-cask":
+                cmd = ["brew", "upgrade", "--cask", pkg]
+            elif kind == "brew-formula":
+                cmd = ["brew", "upgrade", pkg]
+            elif kind == "npm":
+                cmd = ["npm", "install", "-g", f"{pkg}@latest", "--no-fund", "--no-audit"]
+            else:  # native
+                cmd = update_cmd.split()
+
+            if run_ok(cmd):
+                after = version_of(kind, pkg, bin_, d) or "?"
+                if after != before:
+                    say(f"UPDATED             {name}  ({before} -> {after})")
+                    counts["updated"] += 1
+                else:
+                    say(f"OK-NOOP             {name}  (already latest: {before})")
+                    counts["noop"] += 1
+            else:
+                say(f"FAIL                {name}  (updater exited non-zero; was {before})")
+                counts["failed"] += 1
+        except Exception as exc:  # fail-soft: one harness can never kill the fleet
+            say(f"FAIL                {name}  (exception: {exc})")
+            counts["failed"] += 1
+
+    say("summary: updated={updated} noop={noop} skipped={skipped} "
+        "not-installed={notinst} failed={failed}".format(**counts))
+    LOGFP.close()
+
+    if not args.dry_run:  # a preview must never clobber the last real report
+        report = [
+            f"# Harness fleet updater — {time.strftime('%F %T')}",
+            "",
+            "- updated: {updated}   noop: {noop}   skipped(running/dirty): {skipped}"
+            "   not-installed: {notinst}   failed: {failed}".format(**counts),
+            f"- log: {LOG}",
+            "",
+        ]
+        report += ["    " + ln for ln in LOG.read_text().splitlines()[-40:]]
+        REPORT.write_text("\n".join(report) + "\n")
+        if counts["updated"] or counts["failed"]:
+            body = (f"updated={counts['updated']} failed={counts['failed']} — "
+                    f"{CLAUDE_DIR}/logs/harness-fleet-updater/latest.md")
+            try:  # osascript is macOS-only; a missing banner must never fail the run
+                subprocess.run(["osascript", "-e",
+                                f'display notification "{body}" with title "Harness fleet updater"'],
+                               capture_output=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return counts
+
+
+def in_quiet_window() -> bool:
+    return QUIET_START <= time.localtime().tm_hour < QUIET_END
+
+
+def in_wake_window() -> bool:
+    return time.localtime().tm_hour < WAKE_CATCHUP_END
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    if args.status:
+        print(REPORT.read_text() if REPORT.exists() else f"no report yet ({REPORT})")
+        return 0
+    try:
+        registry = registry_load(REGISTRY)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"registry broken: {exc}", file=sys.stderr)
+        return 1
+    if args.only and args.only not in {h["name"] for h in registry}:
+        print(f"unknown harness {args.only!r} — registry has "
+              f"{len(registry)} entries (see {REGISTRY})", file=sys.stderr)
+        return 2
+    # Quiet-window gate: a full fleet run outside the quiet hours needs an
+    # explicit --now. The launchd marker (FLEET_UPDATER_LAUNCHD=1) is not a
+    # wholesale bypass: it lets a missed 02:00 fire catch up on wake only
+    # until WAKE_CATCHUP_END (09:00) — a lid opened at 14:00 is still
+    # refused. --dry-run is safe anywhere.
+    launchd_catchup = (os.environ.get("FLEET_UPDATER_LAUNCHD") == "1"
+                       and in_wake_window())
+    if not (args.dry_run or args.now or in_quiet_window() or launchd_catchup):
+        print("outside the quiet window (00:00-06:00; launchd catch-up until "
+              f"{WAKE_CATCHUP_END:02d}:00) — rerun with --now to force a full "
+              "update now, or --dry-run to preview", file=sys.stderr)
+        return 3
+    if not acquire_lock(LOCKDIR):
+        print(f"[{time.strftime('%F %T')}] another updater run holds the lock "
+              f"({LOCKDIR}/pid) — exiting")
+        return 0
+    try:
+        counts = run(args, registry)
+        # launchd (and the operator) must see failure on a bad night
+        return 1 if counts["failed"] else 0
+    finally:
+        # release only a lock we still own: if a stale-steal happened (it
+        # cannot for a heartbeat-ing run, but a killed-and-restarted one),
+        # never delete the new owner's lock
+        try:
+            owner = (LOCKDIR / "pid").read_text().strip()
+        except OSError:
+            owner = ""
+        if owner == str(os.getpid()):
+            shutil.rmtree(LOCKDIR, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

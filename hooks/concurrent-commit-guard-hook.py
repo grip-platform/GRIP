@@ -70,7 +70,7 @@ def _live_branch() -> str:
     try:
         r = subprocess.run(
             ["git", "-C", _CLAUDE_DIR, "symbolic-ref", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=3,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
         )
         return r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):

@@ -3,6 +3,7 @@ name: learning-agent
 description: Detect patterns from errors and successes, generate playbook proposals, improve own learning algorithm
 model: haiku
 effort: medium
+effort_reason: "Set with many others on 2026-04-04. Not tested yet."
 tools: [Read, Bash, Grep, Glob]
 skills: [recursive-learning, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["[GRIP LEARNING]", "/learn", "pattern detected", "recurring error"]

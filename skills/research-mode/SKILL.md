@@ -2,7 +2,6 @@
 name: research-mode
 description: Routes systematic research through PICO and CRAAP evidence frameworks. Use when /mode research is active.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode research

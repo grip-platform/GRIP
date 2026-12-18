@@ -14,9 +14,9 @@ disable-model-invocation: false
 /recall --quiet
 ```
 
-`/save` writes the session's insights, state and context to GRIP's memory. `/recall --quiet` prints one line that names what GRIP remembers.
+`/save` writes the session's insights, state and context to GRIP's memory. `/recall --quiet` prints one line, such as `recall: 8/9 ok, Gen 2910 (0.2s)`. It counts the memory parts GRIP could read, out of all of them. `Gen` is the number of the latest saved session, and the last figure is how long the read took.
 
-**### Your Turn.** Run `/save`. Then run `/recall --quiet`. **Completion gate:** the recall line is not empty.
+**### Your Turn.** Run `/save`. Then run `/recall --quiet`. **Completion gate:** a line starts with `recall:` and shows a count, such as `8/9 ok`.
 
 **COMPREHENSION CHECK:**
 

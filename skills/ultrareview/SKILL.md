@@ -2,7 +2,6 @@
 name: ultrareview
 description: Context-aware parallel code review — runs specialist review agents in parallel (security, design principles, BIG-O, test coverage) locally without requiring the web. Shows diffstat before starting. Mirrors /ultraplan's context-injection pattern but for review, not planning.
 command: /ultrareview
-effort: medium
 version: 1.0.0
 triggers:
   - /ultrareview

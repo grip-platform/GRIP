@@ -2,7 +2,6 @@
 name: stack-dogfood
 description: Dogfood the CodeTonight AI suite onto itself -- install GRASP, HAPPI, HAL and GRIP into every harness and use them, inside those harnesses, to recursively improve all four. Backed by a deterministic census, an idempotent-fold install proof on lib/dogfood_kernel.py, grip-tick reporting, and a gated overnight loop that opens draft PRs only on the public products (GRASP, HAPPI) and never merges. Use for /stack-dogfood, /dogfood-grasp, /dogfood-happi, /dogfood-hal, /dogfood-grip, or when asked to install or converge the stack across harnesses.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/stack-dogfood"
@@ -41,9 +40,10 @@ can never reach draft-pr.
 ## Each product declares its own install surface
 
 * **GRASP** registers as the `grasp-mcp` MCP server in each harness: an `mcp add`
-  CLI for codex, gemini, opencode, hermes, amp, grok and qwen; a plugin for
-  Claude Code; a JSON entry for Cursor and the Claude desktop app.
-* **HAPPI** is a runtime on PATH (`bash ~/.hal/HAPPI.md install`); every harness
+  CLI for codex, gemini, hermes, amp, grok and qwen; an entry in OpenCode's config
+  file, because `opencode mcp add` cannot take a local command (GRIP#10311); a
+  plugin for Claude Code; a JSON entry for Cursor and the Claude desktop app.
+* **HAPPI** is a runtime on PATH (`bash ~/.hal/happi.md install`); every harness
   shells out to it. Probe-only -- the install is that one external step.
 * **HAL** is the gateway (port 4010) plus `grip-harness` wiring. Probe-only: HAL
   wiring needs a dry run shown to the operator first.

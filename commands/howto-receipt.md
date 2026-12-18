@@ -13,13 +13,13 @@ disable-model-invocation: false
 grip-sovereign-council --verify 566891a365283721
 ```
 
-The command computes the record's sha256 and prints whether the record is intact. One changed character prints TAMPERED. On this Mac the record list starts empty, so the root command shows zero verdicts:
+The command computes the record's sha256 and prints whether the record is intact. One changed character prints TAMPERED. The root command covers every sealed verdict on this Mac:
 
 ```bash
 grip-sovereign-council --merkle
 ```
 
-**### Your Turn.** Run `grip-sovereign-council --merkle`. **Completion gate:** the output has a `council verdicts committed` line and a `Merkle root` line.
+**### Your Turn.** Run `grip-sovereign-council --merkle`. **Completion gate:** the output shows a `Merkle root` line, or `no sealed council verdicts` on a new install.
 
 **COMPREHENSION CHECK:**
 

@@ -14,10 +14,10 @@
 #   source ~/.claude/lib/agent-matcher.sh
 #
 #   # Match pattern to agent
-#   match_to_agent "have we done this before"  # Returns: history-mining:/remind-yourself:desc
+#   match_to_agent "have we done this before"  # Returns: remind-yourself:/remind-yourself:desc
 #
 #   # Get suggestion tag
-#   get_agent_suggestion "create a PR"  # Outputs: [AGENT-AVAILABLE: pr-workflow] Use /create-pr
+#   get_agent_suggestion "create a PR"  # Outputs: [COMMAND-AVAILABLE] Use /create-pr
 #
 # VERSION: 1.1.0
 # DATE: 2025-12-02
@@ -55,13 +55,13 @@ match_to_agent() {
 
     # History mining patterns
     if echo "$input_lower" | rg -qi "have we.*before|search.*history|past.*solution|previous.*session|remind.*yourself" 2>/dev/null; then
-        echo "history-mining:/remind-yourself:Search past sessions"
+        echo "remind-yourself:/remind-yourself:Search past sessions"
         return 0
     fi
 
     # PR workflow patterns
     if echo "$input_lower" | rg -qi "create.*pr|open.*pull.*request|ready.*commit|push.*changes" 2>/dev/null; then
-        echo "pr-workflow:/create-pr:Automate PR creation"
+        echo "create-pr:/create-pr:Automate PR creation"
         return 0
     fi
 
@@ -79,7 +79,7 @@ match_to_agent() {
 
     # Efficiency audit patterns
     if echo "$input_lower" | rg -qi "audit.*efficiency|check.*tokens|efficiency.*score|wasted.*tokens" 2>/dev/null; then
-        echo "efficiency-auditor:/audit-efficiency:Run efficiency audit"
+        echo "audit-efficiency:/audit-efficiency:Run efficiency audit"
         return 0
     fi
 
@@ -174,15 +174,10 @@ semantic_match_to_agent() {
     local description=""
     case "$agent_name" in
         context-refresh) description="Rebuild mental model" ;;
-        history-mining) description="Search past sessions" ;;
-        pr-workflow) description="Automate PR workflow" ;;
-        efficiency-auditor) description="Run efficiency audit" ;;
         auth-debugging) description="Debug OAuth flow" ;;
         yagni-enforcer) description="Challenge over-engineering" ;;
         direct-implementation) description="Use direct implementation" ;;
         markdown-expert) description="Fix markdown issues" ;;
-        dependency-guardian) description="Block dependency reads" ;;
-        file-read-optimizer) description="Optimise file reads" ;;
         bash-lint) description="Lint bash scripts" ;;
         broly) description="Recursive meta-agent" ;;
         *) description="Semantic match ($agent_similarity)" ;;
@@ -214,7 +209,12 @@ get_agent_suggestion() {
             echo "[AGENT-WARN: $agent] $description"
             ;;
         /*)
-            echo "[AGENT-AVAILABLE: $agent] Use $action - $description"
+            # Some commands have no agent behind them, so never offer one that does not exist.
+            if [[ -f "$CLAUDE_DIR/agents/$agent.md" ]]; then
+                echo "[AGENT-AVAILABLE: $agent] Use $action - $description"
+            else
+                echo "[COMMAND-AVAILABLE] Use $action - $description"
+            fi
             ;;
     esac
 

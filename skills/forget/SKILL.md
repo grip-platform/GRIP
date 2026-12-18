@@ -18,21 +18,23 @@ record itself untouched on disk.
 The index `MEMORY.md` is capped when it is loaded, so its slots are rival.
 Measured 2026-09-07 (`plans/add-c6-10-to-the-woolly-token.md`): 470 memory
 records on disk, 118 pointed to from the loaded index, 352 (75%) reachable by
-grep only, and the index 17% over its load limit. Eviction today is by
-*position in a truncated file*, and
+grep only, and the index 17% over its load limit. A full index goes by the kind and
+the age of a record when it gives a pointer up, and the pointer moves to an archive
+file (`lib/memory_index_archive.py`). But
 `memory/reference_memory_index_eviction_has_no_valid_key.md` warns that no valid
-"oldest" key exists. `/forget` supplies the key that record says is missing:
-**explicit operator intent, one slug at a time, with a reason**.
+"oldest" key exists, so that choice can be wrong. `/forget` supplies the key that
+record says is missing: **explicit operator intent, one slug at a time, with a
+reason**.
 
 ## What ships now: `--release <slug>`
 
 | Step | What happens |
 |------|--------------|
 | refuse first | a **pinned** record (the `GRIP-PINNED` block — `rules/binding-memory-records.md`), a slug with **no pointer**, a slug with **no record** on disk, an empty reason: each refuses before any file is touched |
-| measure | `bin/grip-memory-lint`'s `corpus_stats()` — pointer lines and orphans — **before** |
-| release | remove every `MEMORY.md` pointer line whose target is `<slug>.md` (atomic write) |
+| measure | `bin/grip-memory-lint`'s `corpus_stats()` orphans **before** |
+| release | remove every `MEMORY.md` pointer line whose target is `<slug>.md`, and count the records the index points at before and after, in the text held under the index's lock (atomic write). A release that would not take exactly one record off the index is refused before anything is written |
 | manifest | append one JSON line to `<memory-dir>/.forgotten`: slug, reason, timestamp, the exact removed line(s) — enough to reverse by hand |
-| measure again | the same stats **after**; the report is the delta, never a self-declared success. A release that did not shrink the pointer set by exactly one raises |
+| measure again | the orphans **after**; the report is the delta, never a self-declared success |
 
 The report says one of two things, from the orphan delta: *the record is now
 reachable by grep only*, or *still reachable through an inbound wikilink*.

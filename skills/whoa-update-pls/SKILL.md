@@ -2,7 +2,6 @@
 name: whoa-update-pls
 description: Hold-the-fuck-up status snapshot. Reads every signal across the live session and concurrent sessions, sorts it into three buckets (Live / Open-needs-closure / Backlog), explains each item in plain English with the why-what-how, then runs a HITL 1-2-3 wizard to close off items, delegate to the CodeTonight team, or defer. Built for V>>'s voice — no AI fluff, deeds not words, decisions get made.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /whoa-update-pls

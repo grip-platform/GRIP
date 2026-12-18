@@ -12,7 +12,6 @@ triggers:
   - high novelty score
   - new term coined
   - generalisation pattern
-effort: high
 ---
 
 # Autonomous Learning Engine

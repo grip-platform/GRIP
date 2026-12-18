@@ -151,6 +151,8 @@ def run_test(test_file: Path, project_root: Path, ext: str) -> str:
             cwd=str(project_root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
 

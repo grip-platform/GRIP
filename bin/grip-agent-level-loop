@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# grip-agent-level-loop -- test how hard GRIP's agents need to think, and propose a better level.
+# run | status | stop | start. The rule and the brakes: docs/agent-effort-levels.md.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${CLAUDE_CODE_DISABLE_CRON:-0}" == "1" && "${1:-}" == "run" ]]; then
+  echo "[agent-levels] CLAUDE_CODE_DISABLE_CRON=1, skipping." >&2
+  exit 0
+fi
+exec "$here/bin/grip-py" "$here/lib/agent_level_loop.py" "$@"

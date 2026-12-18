@@ -2,7 +2,6 @@
 name: preplan
 description: Prepare executable plans for future GRIP sessions while current session has context. Use when current session has tokens remaining but task suits fresh context.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /preplan

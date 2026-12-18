@@ -2,7 +2,6 @@
 name: demo
 description: Live demonstration protocols for GRIP system showcasing. Use when presenting to prospects, teams, or recording tutorials. Leads with the provability moat (WITNESS / prove-it), any-model-via-HAL, and the one-command install.
 status: Active
-effort: medium
 version: 2.0.0
 triggers:
   - /demo

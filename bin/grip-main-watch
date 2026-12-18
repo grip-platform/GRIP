@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# grip-main-watch -- did each commit on main come through GRIP's merge rules?
+#   grip-main-watch                    the newest 20 commits on main, as a report
+#   grip-main-watch --last N           the newest N
+#   grip-main-watch --since REV        every commit on main after REV
+#   grip-main-watch --watch            the commits since the last --watch run; the
+#                                      first run only sets a baseline
+#   grip-main-watch --watch --issue    the same, opening one issue per
+#                                      uncertified commit, never two
+# Exit 0: none uncertified. 1: at least one uncertified. 2: could not read.
+# GitHub's free plan gives a private repository no branch protection, so this
+# checks the result instead of the doors (GRIP#10405). Runs lib/main_certifier.py
+# under the GRIP venv through grip-py, never the system python3
+# (rules/never-system-python-for-grip.md).
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$here/grip-py" "$here/../lib/main_certifier.py" "$@"

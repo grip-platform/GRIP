@@ -2,7 +2,8 @@
 name: design-reviewer
 description: Audit code against SOLID, GRASP, DRY, KISS, YAGNI, YSH, BIG-O, and CC design principles
 model: haiku
-effort: low
+effort: high
+effort_reason: "Found 31 of 33 planted faults at high, and 28 at low, on 2026-12-14."
 tools: [Read, Grep, Glob]
 skills: [design-principles, dependency-guardian, recall, concise-communication]
 triggers: ["/feature-complete Phase 4", "architecture review", "design audit"]

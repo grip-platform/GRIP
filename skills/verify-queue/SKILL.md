@@ -2,7 +2,6 @@
 name: verify-queue
 description: Verify-gated markdown task queue. Drop tasks into state/queue/pending/, runner moves through active/, deletes on verify pass or moves to failed/ on verify fail. Hypothesis-engine integrated -- every verify outcome registers as CONFIRMED or REFUTED.
 status: Active
-effort: medium
 priority: standard
 version: 1.0.0
 created: 2026-04-26

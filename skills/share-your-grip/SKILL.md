@@ -2,7 +2,6 @@
 name: share-your-grip
 description: Guided onboarding wizard for the GRIP mesh service. Walks through pre-flight checks, starting grip-server, configuring consent, optional tunnel exposure, adding peers, and verifying the mesh. Use when the user wants to share their GRIP knowledge base with peers or join the mesh network.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/share-your-grip"

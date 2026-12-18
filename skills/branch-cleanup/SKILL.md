@@ -2,7 +2,6 @@
 name: branch-cleanup
 description: Git branch pruning and cleanup automation. Use when user asks to clean up branches, prune git, or delete old branches.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - /prune-branches

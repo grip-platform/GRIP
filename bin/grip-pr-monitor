@@ -16,6 +16,9 @@
 #
 # Behaviour:
 #   - polls every --poll seconds up to --ttl seconds (default 8h)
+#   - a single-PR watch stops on its next poll once the PR is no longer open,
+#     and logs who merged it and when, or when it was closed: the sweep, another
+#     session or a person can merge it first (GRIP#10310; see gone_reason)
 #   - reads the AGORA verdict comment and merges only on MERGE, DEFER CHANGES or
 #     PASS; REQUEST_CHANGES, NO_QUORUM, JUDGE_UNAVAILABLE and any token it does
 #     not recognise HOLD (never auto-merges a requested-changes or unratified PR)
@@ -54,6 +57,12 @@
 #     (V>> 2026-10-26, GRIP#8682): GitHub waits only for the required checks, so
 #     GRIP#8678 merged while a slower job was still running, and that job then
 #     failed. A cancelled run has finished (see pending_check_hold)
+#   - holds a PR GitHub cannot merge (mergeable=CONFLICTING) under that name,
+#     before the verdict check (GRIP#8723): GitHub starts no pull_request runs
+#     for it, so no AGORA verdict can come, and GRIP#8714 sat 2.5 hours as "no
+#     AGORA verdict yet". The reason lists the conflicting files when the branch
+#     is local. A wait for a verdict also says when the PR comes from a fork or
+#     GitHub reports it BLOCKED (see conflict_reason and state_note)
 #   - otherwise merges --squash; GitHub still refuses while a required check is red
 #   - never force-pushes; never --admin (no admin-merge past a red required check)
 #   - logs every decision to --log (default ~/.claude/logs/grip-pr-monitor.log)
@@ -140,11 +149,77 @@ hold_reason() {
   local verdict="$1"
   if [ -z "$verdict" ]; then echo "no AGORA verdict yet"; return 0; fi
   if [ "$verdict" = "STALE" ]; then echo "no AGORA verdict yet for its latest commit"; return 0; fi
+  # GRIP#10368: gh could not read the PR. Held, in gh's own words, never as "no verdict".
+  case "$verdict" in READ_FAILED:*) echo "its AGORA verdict could not be read: ${verdict#READ_FAILED: }"; return 0 ;; esac
   echo "$verdict" | grep -qiE 'REQUEST[_ ]CHANGES' && { echo "REQUEST_CHANGES"; return 0; }
   echo "$verdict" | grep -qiE 'NO[_ ]QUORUM' && { echo "NO_QUORUM"; return 0; }
   echo "$verdict" | grep -qiE 'JUDGE[_ ]UNAVAILABLE' && { echo "JUDGE_UNAVAILABLE"; return 0; }
+  # GRIP#10205: the review could not read the PR's own files, so it ratifies nothing.
+  echo "$verdict" | grep -qiE 'PR[_ ]NOT[_ ]READ' && { echo "PR_NOT_READ"; return 0; }
   echo "$verdict" | grep -qiE '^\*\*Verdict: *(MERGE|DEFER[_ ]CHANGES|PASS) *\*\*$' && return 0
   echo "unrecognised AGORA verdict: $verdict"
+  return 0
+}
+
+# merge_state REPO PR: GitHub's view of whether the PR can merge, as one line of
+# seven tab-separated fields (MERGEABLE, MERGE_STATE, CROSS_REPO, BASE, HEAD,
+# BASE_OID, HEAD_OID), or nothing when gh cannot answer. Each field falls back
+# to "-", so two tabs never meet and read keeps the fields apart. GitHub
+# computes mergeability lazily, so UNKNOWN is common just after a push; it
+# holds nothing.
+merge_state() {
+  gh pr view "$2" --repo "$1" \
+    --json mergeable,mergeStateStatus,isCrossRepository,baseRefName,headRefName,baseRefOid,headRefOid \
+    --jq '[(.mergeable // "-"), (.mergeStateStatus // "-"), (.isCrossRepository | tostring),
+           (.baseRefName // "-"), (.headRefName // "-"), (.baseRefOid // "-"), (.headRefOid // "-")]
+          | @tsv' 2>/dev/null || true
+}
+
+# conflict_files BASE HEAD BASE_OID HEAD_OID: the files a merge of the local
+# branch HEAD into origin/BASE conflicts on, up to five, comma-separated, or
+# nothing. It reads $CLAUDE_DIR, and only when both refs are the very commits
+# GitHub judged: a stale local branch or an unfetched base would name files that
+# are not this PR's conflict (Codex and AGORA on GRIP#10352). So it says nothing
+# for another machine's PR or a ref not fetched, and the hold stands either way.
+conflict_files() {
+  local out rc=0
+  [ -n "$4" ] && [ "$(git -C "$CLAUDE_DIR" rev-parse --verify -q "refs/heads/$2" 2>/dev/null)" = "$4" ] \
+    || return 0
+  [ -n "$3" ] && [ "$(git -C "$CLAUDE_DIR" rev-parse --verify -q "refs/remotes/origin/$1" 2>/dev/null)" = "$3" ] \
+    || return 0
+  out=$(git -C "$CLAUDE_DIR" merge-tree --write-tree --name-only --no-messages \
+          "refs/remotes/origin/$1" "refs/heads/$2" 2>/dev/null) || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  printf '%s\n' "$out" | awk 'NR > 1 && NF { n++; if (n <= 5) printf "%s%s", (n > 1 ? ", " : ""), $0 }
+                              END { if (n > 5) printf " and %d more", n - 5 }'
+  return 0
+}
+
+# conflict_reason STATE: the hold reason for a PR whose merge_state line is
+# STATE, or nothing. Only a conflict holds here. GitHub refuses to merge it and
+# starts no pull_request runs for it, so no AGORA verdict can come and waiting
+# cannot end it: a session has to merge the base into the branch. A BLOCKED PR
+# or a fork's PR is not held for that alone, because the other holds already
+# wait for its checks and its verdict; state_note names those.
+conflict_reason() {
+  local mergeable merge_status cross_repo base_ref head_ref base_oid head_oid files
+  IFS=$'\t' read -r mergeable merge_status cross_repo base_ref head_ref base_oid head_oid <<< "$1"
+  [ "$mergeable" = "CONFLICTING" ] || return 0
+  files=$(conflict_files "$base_ref" "$head_ref" "$base_oid" "$head_oid")
+  printf 'merge conflict with %s (mergeable=CONFLICTING, mergeStateStatus=%s): GitHub starts no pull_request runs for a PR it cannot merge, so no AGORA verdict can come; merge %s into the branch first%s' \
+    "$base_ref" "$merge_status" "$base_ref" "${files:+ (conflicting: $files)}"
+  return 0
+}
+
+# state_note STATE: why a PR still waiting for a verdict may wait long, from its
+# merge_state line, or nothing. A fork's runs get no secrets, and BLOCKED means a
+# required check or review is still outstanding.
+state_note() {
+  local mergeable merge_status cross_repo rest note=""
+  IFS=$'\t' read -r mergeable merge_status cross_repo rest <<< "$1"
+  [ "$cross_repo" = "true" ] && note="it comes from a fork (isCrossRepository=true), whose runs get no secrets, so AGORA may never post"
+  [ "$merge_status" = "BLOCKED" ] && note="${note:+$note; }GitHub reports mergeStateStatus=BLOCKED: a required check or review is outstanding"
+  printf '%s' "$note"
   return 0
 }
 
@@ -166,7 +241,7 @@ hold_reason() {
 # lib/agora_verdict_router.py, which the autonomous convergence loop also uses,
 # so a PR one merger holds is never merged by another; this regex must equal it,
 # entry for entry, and tests/test_grip_pr_monitor.py checks that (GRIP#7927).
-MERGE_MACHINERY_RE='^(lib/agora_|lib/agora_verdict_router\.py|lib/hal_council_dispatch\.py|lib/pr_diff\.py|\.github/|bin/grip-pr-monitor|bin/grip-merge-when-green|hooks/guardrail-removal-merge-gate\.py|lib/guardrail_removal_detector\.py|hooks/red-check-merge-gate\.py|lib/red_check\.py|lib/team_ratification\.py|config/team-ratification\.json|config/tick/grant-verifying\.pub|tests/test_verdict_polarity_contract\.py|agents/rsi-orchestrator\.md|agents/sprint-loop-agent\.md|skills/auto/SKILL\.md|skills/deploying-grip-to-projects/SKILL\.md|skills/finish/SKILL\.md|skills/pr-automation/reference\.md|skills/sprint-loop/RUNBOOK\.md|skills/triage/SKILL\.md|skills/ultrado/SKILL\.md|config/overnight-wave-prompt\.md|config/overnight-wave-prompt-opencode\.md|data/aide/workflows/rsi-autonomous\.yaml|rules/cross-harness-background-monitor\.md|bin/agora-convergence-tick|state/agora-convergence-repos\.json|tests/test_agora_verdict_router\.py|tests/test_agora_convergence_tick\.py|rules/exogenous-anchor-law\.md|rules/operational-principles\.md|rules/ci-review-driven-convergence\.md|rules/in-session-agora-convergence\.md|CLAUDE\.md|\.claude/CLAUDE\.md|AGENTS\.md)'
+MERGE_MACHINERY_RE='^(lib/agora_|lib/agora_verdict_router\.py|lib/hal_council_dispatch\.py|lib/pr_diff\.py|\.github/|bin/grip-pr-monitor|bin/grip-merge-when-green|hooks/guardrail-removal-merge-gate\.py|lib/guardrail_removal_detector\.py|hooks/red-check-merge-gate\.py|lib/red_check\.py|lib/team_ratification\.py|config/team-ratification\.json|config/tick/grant-verifying\.pub|tests/test_verdict_polarity_contract\.py|agents/rsi-orchestrator\.md|agents/sprint-loop-agent\.md|skills/auto/SKILL\.md|skills/deploying-grip-to-projects/SKILL\.md|skills/finish/SKILL\.md|skills/pr-automation/reference\.md|skills/sprint-loop/RUNBOOK\.md|skills/triage/SKILL\.md|skills/ultrado/SKILL\.md|config/overnight-wave-prompt\.md|config/overnight-wave-prompt-opencode\.md|data/aide/workflows/rsi-autonomous\.yaml|rules/cross-harness-background-monitor\.md|bin/agora-convergence-tick|state/agora-convergence-repos\.json|tests/test_agora_verdict_router\.py|tests/test_agora_convergence_tick\.py|rules/exogenous-anchor-law\.md|rules/operational-principles\.md|rules/ci-review-driven-convergence\.md|rules/in-session-agora-convergence\.md|CLAUDE\.md|\.claude/CLAUDE\.md|AGENTS\.md|lib/agent_level_loop\.py|lib/agent_level_tests\.py)'
 GITHUB_FILE_LIST_CAP=3000
 
 # machinery_hold FILES: why a PR whose changed files are FILES (one per line) must
@@ -367,7 +442,7 @@ CODEX_JQ_BODY='["chatgpt-codex-connector", "chatgpt-codex-connector[bot]"] as $c
        | length) as $signals
     | [$pr.comments.nodes[]
        | select((.author.login as $l | $codex | any(. == $l)) and (.createdAt // "") >= $since
-                and (.body | test("reached your Codex usage limits"; "i")))
+                and (.body | test("reached your Codex usage limits|Codex usage limits have been reached"; "i")))
        | .createdAt // ""] as $quota_at
     | ($quota_at | length) as $quota
     | [($pr.codexState.nodes // [])[]
@@ -712,8 +787,19 @@ jev_tick_detached() {
 # STALE, so a call site that forgets to request it holds rather than merges, and
 # an empty head can never match a comment carrying an empty marker. jq stops at
 # the first false "and", so test() never sees a null head.
+#
+# Only a comment posted by the GitHub Actions bot counts. gh reports its author
+# as "github-actions" ("github-actions[bot]" in the REST API, the login
+# lib/agora_verdict_router.py's _BOT_LOGIN requires; a test keeps the two in
+# step). A comment by anyone else, or with no author, is skipped however it is
+# worded, so a session under the shared identity, or anyone who can comment,
+# cannot post a verdict the sweep would merge on (Codex security review on
+# GRIP#10367). The check names the bot, not the AGORA workflow: any workflow
+# that writes issues with GITHUB_TOKEN posts as the same bot. Binding a verdict
+# to AGORA's own run is GRIP#10372.
 VERDICT_JQ='.headRefOid as $head
-  | [.comments[].body | select(test("AGORA Council Review"))] | last // empty
+  | [.comments[] | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+     | .body | select(test("AGORA Council Review"))] | last // empty
   | (match("\\*\\*Verdict:[^*]+\\*\\*").string) as $verdict
   | if ($head | type) == "string" and ($head | test("^[0-9a-f]{40}$"))
        and contains("<!-- agora-head-sha: " + $head + " -->")
@@ -725,6 +811,14 @@ VERDICT_JQ='.headRefOid as $head
 # checked against: a second read of the head could already see a newer push. A
 # head gh did not return prints as nothing before the tab, and no verdict as
 # nothing after it.
+#
+# Both reads pass `--json comments,headRefOid` and nothing else. gh 2.103 refuses
+# `--comments` beside `--json` ("specify only one of --comments or --json",
+# exit 1), and the reads then discarded gh's error, so that flag made every
+# verdict read empty: from about November the VPS sweep held every PR as "no
+# AGORA verdict yet" (GRIP#10362). A failed read now holds with gh's own error
+# (read_verdict, GRIP#10368). `--json comments` alone returns every comment:
+# 305 of 305 on GRIP#3557, the newest the same as the REST API's.
 VIEW_JQ='(.headRefOid // "" | tostring) + "\t" + ([('"$VERDICT_JQ"')] | first // "")'
 
 # read_view LINE: split VIEW_JQ's line into VIEW_HEAD and VIEW_VERDICT. A line
@@ -737,6 +831,55 @@ read_view() {
     *$'\t'*) VIEW_HEAD=${1%%$'\t'*}; VIEW_VERDICT=${1#*$'\t'} ;;
   esac
   return 0
+}
+
+# read_verdict PR REPO: VIEW_JQ's one read of the PR, into VIEW_HEAD and
+# VIEW_VERDICT. When gh fails, VIEW_VERDICT becomes "READ_FAILED: gh exited N"
+# followed by the first line of gh's error, and hold_reason holds on it with a
+# reason of its own. The reads used to discard gh's error, so a failed read
+# looked exactly like a PR AGORA had not reviewed: when gh 2.103 refused their
+# flags, every PR was held as "no AGORA verdict yet" for about a month with
+# nothing in the log to say why (GRIP#10368). Every VERDICT_JQ token starts
+# "**" or is "STALE", so this one is never mistaken for a verdict.
+read_verdict() {
+  local out rc first err="$RED_CHECK_TMP/verdict-read.err"
+  # A scratch folder removed during a long watch is made again. If it cannot
+  # be, the shell cannot open the error file, gh never runs, and the read holds
+  # saying so rather than blaming gh (AGORA on GRIP#10367).
+  mkdir -p "$RED_CHECK_TMP" 2>/dev/null || true
+  rm -f "$err" 2>/dev/null || true
+  if out=$(gh pr view "$1" --repo "$2" --json comments,headRefOid --jq "$VIEW_JQ" 2>"$err"); then
+    read_view "$out"
+    return 0
+  else
+    rc=$?
+  fi
+  VIEW_HEAD=""
+  if [ ! -e "$err" ]; then
+    VIEW_VERDICT="READ_FAILED: gh did not run (no scratch file for its error)"
+    return 0
+  fi
+  first=$(head -n 1 "$err" 2>/dev/null | tr -d '\000-\037' | cut -c1-200 || true)
+  VIEW_VERDICT="READ_FAILED: gh exited $rc${first:+: $first}"
+  return 0
+}
+
+# GRIP#10310: a PR can stop being open without this watch merging it. The sweep,
+# another session or a person merged it, or someone closed it. The single-PR loop
+# left only through its own merge or its deadline, so it polled to the end of its
+# time and then logged "still not merged", which was false: GRIP#10303 and
+# GRIP#10306 had been merged about 16 and 11 minutes before their watches said so.
+GONE_JQ='if .state == "MERGED" then
+    "was merged by \(.mergedBy.login // "another actor") at \(.mergedAt // "an unknown time"), not by this watch"
+  elif .state == "CLOSED" then
+    "was closed without being merged at \(.closedAt // "an unknown time")"
+  else "" end'
+
+# gone_reason PR REPO: why the PR is no longer open, or nothing while it is open.
+# A state that cannot be read prints nothing too, so the watch keeps polling as
+# it always has rather than stopping on a guess.
+gone_reason() {
+  gh pr view "$1" --repo "$2" --json state,mergedAt,mergedBy,closedAt --jq "$GONE_JQ" 2>/dev/null || true
 }
 
 # --self-test: the verdict gate's regression anchor. Six bugs shipped without a
@@ -764,7 +907,11 @@ self_test() {
   hold_check "PASS merges" "**Verdict: PASS**" ""
   hold_check "a verdict for an older commit holds" "STALE" "no AGORA verdict yet for its latest commit"
   hold_check "DEFER_CHANGES underscore merges" "**Verdict: DEFER_CHANGES**" ""
+  hold_check "a verdict gh could not read holds, in gh's words" \
+    "READ_FAILED: gh exited 1: HTTP 401: Bad credentials" \
+    "its AGORA verdict could not be read: gh exited 1: HTTP 401: Bad credentials"
   hold_check "JUDGE_UNAVAILABLE holds" "**Verdict: JUDGE_UNAVAILABLE**" "JUDGE_UNAVAILABLE"
+  hold_check "PR NOT READ holds" "**Verdict: PR NOT READ**" "PR_NOT_READ"
   hold_check "the legacy judge banner holds" "**Verdict: Judge unavailable — manual review required**" "JUDGE_UNAVAILABLE"
   hold_check "an unknown token holds" "**Verdict: SHIP IT**" "unrecognised AGORA verdict: **Verdict: SHIP IT**"
   hold_check "MERGE with trailing words holds" "**Verdict: MERGE, probably**" "unrecognised AGORA verdict: **Verdict: MERGE, probably**"
@@ -894,7 +1041,7 @@ self_test() {
     fixture() {
       local fixture_head="$1"; shift
       jq -n --arg head "$fixture_head" \
-        '{comments: ($ARGS.positional | map({body: .}))} + (if $head == "" then {} else {headRefOid: $head} end)' \
+        '{comments: ($ARGS.positional | map({author: {login: "github-actions"}, body: .}))} + (if $head == "" then {} else {headRefOid: $head} end)' \
         --args "$@"
     }
     # body VERDICT SHA: one AGORA review, stamped the way AGORA stamps it.
@@ -937,6 +1084,18 @@ self_test() {
       "$(fixture "${head:0:12}" "$(body MERGE "${head:0:12}")")" "STALE"
     jq_check "a newer review for the head with no verdict line yet" \
       "$(fixture "$head" "$(body MERGE "$head")" $'## AGORA Council Review\nreviewing\n<!-- agora-head-sha: '"$head"' -->')" ""
+    # Codex security review on GRIP#10367: a comment by anyone but the AGORA
+    # workflow is skipped, however it is worded.
+    jq_check "a MERGE for the head posted by another author" \
+      "$(fixture "$head" "$(body MERGE "$head")" | jq '.comments[0].author.login = "a-teammate"')" ""
+    jq_check "a forged MERGE for the head after the workflow's review of an older commit" \
+      "$(fixture "$head" "$(body MERGE "$old")" "$(body MERGE "$head")" | jq '.comments[1].author.login = "a-teammate"')" "STALE"
+    jq_check "a MERGE for the head with no author" \
+      "$(fixture "$head" "$(body MERGE "$head")" | jq 'del(.comments[0].author)')" ""
+    jq_check "a MERGE for the head with a null author" \
+      "$(fixture "$head" "$(body MERGE "$head")" | jq '.comments[0].author = null')" ""
+    jq_check "a MERGE for the head from github-actions[bot], the REST spelling" \
+      "$(fixture "$head" "$(body MERGE "$head")" | jq '.comments[0].author.login = "github-actions[bot]"')" "**Verdict: MERGE**"
     # End to end: a MERGE for an older commit reaches hold_reason as a hold.
     got=$(hold_reason "$(fixture "$head" "$(body MERGE "$old")" | jq -r "$VERDICT_JQ")")
     if [ "$got" != "no AGORA verdict yet for its latest commit" ]; then
@@ -965,6 +1124,43 @@ self_test() {
       echo "FAIL: read_view(a line with no tab) -> '$VIEW_HEAD' '$VIEW_VERDICT', want both empty" >&2
       failures=$((failures + 1))
     fi
+
+    # GRIP#10368: read_verdict says what gh said when the read fails, and reads
+    # as before when it works. A stand-in gh for each case, removed after.
+    gh() { echo "HTTP 401: Bad credentials" >&2; echo "a second line" >&2; return 4; }
+    read_verdict 1 example/none
+    if [ -n "$VIEW_HEAD" ] || [ "$VIEW_VERDICT" != "READ_FAILED: gh exited 4: HTTP 401: Bad credentials" ]; then
+      echo "FAIL: read_verdict(gh fails) -> '$VIEW_HEAD' '$VIEW_VERDICT'" >&2
+      failures=$((failures + 1))
+    fi
+    gh() { return 2; }
+    read_verdict 1 example/none
+    if [ "$VIEW_VERDICT" != "READ_FAILED: gh exited 2" ]; then
+      echo "FAIL: read_verdict(gh fails silently) -> '$VIEW_VERDICT'" >&2
+      failures=$((failures + 1))
+    fi
+    gh() { printf '%s\t%s\n' "$head" "**Verdict: MERGE**"; }
+    read_verdict 1 example/none
+    if [ "$VIEW_HEAD" != "$head" ] || [ "$VIEW_VERDICT" != "**Verdict: MERGE**" ]; then
+      echo "FAIL: read_verdict(gh works) -> '$VIEW_HEAD' '$VIEW_VERDICT'" >&2
+      failures=$((failures + 1))
+    fi
+    # gh's first error line is kept to 200 characters.
+    gh() { printf '%0300d\nmore\n' 0 >&2; return 1; }
+    read_verdict 1 example/none
+    if [ "$VIEW_VERDICT" != "READ_FAILED: gh exited 1: $(printf '%0200d' 0)" ]; then
+      echo "FAIL: read_verdict(a 300-character error line) -> '${VIEW_VERDICT:0:60}...' (${#VIEW_VERDICT} chars)" >&2
+      failures=$((failures + 1))
+    fi
+    # No scratch file can be made (its folder is a plain file): gh never runs,
+    # and the read still holds, saying so.
+    : > "$RED_CHECK_TMP/not-a-folder"
+    got=$( { RED_CHECK_TMP="$RED_CHECK_TMP/not-a-folder"; read_verdict 1 example/none; printf '%s' "$VIEW_VERDICT"; } 2>/dev/null )
+    if [ "$got" != "READ_FAILED: gh did not run (no scratch file for its error)" ]; then
+      echo "FAIL: read_verdict(no scratch file) -> '$got'" >&2
+      failures=$((failures + 1))
+    fi
+    unset -f gh
 
     # The Codex wait (V>> 2026-10-06). Fixtures take the GraphQL shape codex_hold
     # asks for, built at a fixed clock so the wait is deterministic.
@@ -1043,6 +1239,11 @@ self_test() {
     codex_check "a quota reply from before the PR left draft does not count" \
       "$(codex_fixture 259200 300 0 0 '[]' | jq --argjson c "$quota" --argjson t "$((cnow - 400))" \
          '.data.repository.pullRequest.comments.nodes = [$c + {createdAt: ($t | todateiso8601)}]')" "$waiting"
+    # Codex's newer wording of the same reply, first seen on GRIP#10835 (2026-12-16).
+    local quota_new='{"author":{"login":"chatgpt-codex-connector"},"body":"Codex usage limits have been reached for code reviews. Please check with the admins of this repo to increase the limits by adding credits."}'
+    codex_check "Codex out of quota in its newer wording goes ahead at once" \
+      "$(codex_fixture 300 -1 0 0 '[]' | jq --argjson c "$quota_new" --argjson t "$((cnow - 60))" \
+         '.data.repository.pullRequest.comments.nodes = [$c + {createdAt: ($t | todateiso8601)}]')" "unavailable"
     # GRIP#9087: the wait applies only where Codex has touched a recent merged PR.
     # recent LOGIN: the repository's merged PRs, one reaction from LOGIN on one of them.
     recent() { jq --arg l "$1" '.data.repository.pullRequests.nodes =
@@ -1254,6 +1455,32 @@ self_test() {
     red_check "a skipped job" skipped not
   fi
 
+  # GRIP#8723: only a conflict holds; the head names no branch here, so no file list.
+  conflict_check() {
+    desc="$1"; got=$(conflict_reason "$2")
+    if [ "$got" != "$3" ]; then
+      echo "FAIL: conflict_reason($desc) -> '$got', want '$3'" >&2
+      failures=$((failures + 1))
+    fi
+  }
+  local no_branch="grip-pr-monitor-self-test-no-such-branch"
+  conflict_check "a mergeable PR" $'MERGEABLE\tCLEAN\tfalse\tmain\t'"$no_branch"$'\t-\t-' ""
+  conflict_check "a state GitHub has not computed" $'UNKNOWN\tUNKNOWN\tfalse\tmain\t'"$no_branch"$'\t-\t-' ""
+  conflict_check "a blocked PR" $'MERGEABLE\tBLOCKED\tfalse\tmain\t'"$no_branch"$'\t-\t-' ""
+  conflict_check "an unreadable state" "" ""
+  conflict_check "a conflict" $'CONFLICTING\tDIRTY\tfalse\tmain\t'"$no_branch"$'\t-\t-' \
+    "merge conflict with main (mergeable=CONFLICTING, mergeStateStatus=DIRTY): GitHub starts no pull_request runs for a PR it cannot merge, so no AGORA verdict can come; merge main into the branch first"
+  got=$(state_note $'MERGEABLE\tBLOCKED\ttrue\tmain\tx')
+  if [ "$got" != "it comes from a fork (isCrossRepository=true), whose runs get no secrets, so AGORA may never post; GitHub reports mergeStateStatus=BLOCKED: a required check or review is outstanding" ]; then
+    echo "FAIL: state_note(a blocked fork PR) -> '$got'" >&2
+    failures=$((failures + 1))
+  fi
+  got=$(state_note $'MERGEABLE\tCLEAN\tfalse\tmain\tx')
+  if [ -n "$got" ]; then
+    echo "FAIL: state_note(an ordinary PR) -> '$got', want nothing" >&2
+    failures=$((failures + 1))
+  fi
+
   if [ "$failures" -eq 0 ]; then echo "self-test: OK"; return 0; fi
   echo "self-test: $failures failure(s)" >&2
   return 1
@@ -1312,11 +1539,20 @@ if [[ "$SWEEP" == 1 ]]; then
     # Always returns at once, in every path (off, on, or anything it spawns
     # later failing): see jev_tick_detached's own definition above.
     jev_tick_detached "$org_repo" "$pr"
-    read_view "$(gh pr view "$pr" --repo "$org_repo" --comments --json comments,headRefOid --jq "$VIEW_JQ" 2>/dev/null || true)"
+    read_verdict "$pr" "$org_repo"
     verdict=$VIEW_VERDICT
     reviewed_head=$VIEW_HEAD
     subject=$(gh pr view "$pr" --repo "$org_repo" --json title --jq .title 2>/dev/null || true)
-    reason=$(hold_reason "$verdict")
+    # GRIP#8723: a conflict first, because no AGORA verdict can come while it lasts.
+    state=$(merge_state "$org_repo" "$pr")
+    reason=$(conflict_reason "$state")
+    if [ -z "$reason" ]; then
+      reason=$(hold_reason "$verdict")
+      if [[ "$reason" == "no AGORA verdict yet"* ]]; then
+        note=$(state_note "$state")
+        reason="$reason${note:+; $note}"
+      fi
+    fi
     if [ -z "$reason" ]; then
       files=$(pr_files "$org_repo" "$pr")
       reason=$(machinery_hold "$files")
@@ -1352,16 +1588,50 @@ log "monitor start: PR #$PR (ttl=${TTL}s poll=${POLL}s)"
 last_codex=""
 last_checks=""
 last_refusal=""
+last_conflict=""
+last_note=""
+last_read_error=""
 
 while [[ "$(date +%s)" -lt "$DEADLINE" ]]; do
-  read_view "$(gh pr view "$PR" --repo "${GRIP_PR_MONITOR_REPO:-grip-platform/GRIP}" --comments --json comments,headRefOid --jq "$VIEW_JQ" 2>/dev/null || true)"
+  gone=$(gone_reason "$PR" "${GRIP_PR_MONITOR_REPO:-grip-platform/GRIP}")
+  if [ -n "$gone" ]; then
+    log "#$PR $gone -- stopping"
+    exit 0
+  fi
+  read_verdict "$PR" "${GRIP_PR_MONITOR_REPO:-grip-platform/GRIP}"
+  [[ "$VIEW_VERDICT" == READ_FAILED:* ]] || last_read_error=""
   verdict=$VIEW_VERDICT
   reviewed_head=$VIEW_HEAD
+  state=$(merge_state "${GRIP_PR_MONITOR_REPO:-grip-platform/GRIP}" "$PR")
+  reason=$(conflict_reason "$state")
+  if [ -n "$reason" ]; then
+    # GRIP#8723: no run starts while it conflicts, so this waits for a session to
+    # merge the base into the branch. Said once per change, as the Codex wait is;
+    # the Codex wait itself restarts from the new head commit that merge makes.
+    if [ "$reason" != "$last_conflict" ]; then log "#$PR waiting ($reason)"; last_conflict="$reason"; fi
+    sleep "$POLL"
+    continue
+  fi
+  # A clean poll ends the conflict, so the next one, however alike, is new (Codex on GRIP#10352).
+  last_conflict=""
   reason=$(hold_reason "$verdict")
   if [ -n "$reason" ]; then
+    if [[ "$verdict" == READ_FAILED:* ]]; then
+      # GRIP#10368: a failed read holds and keeps polling, since a blip can
+      # pass; it is said once per change, so a lasting failure is plain. This
+      # matches read_verdict's token, not hold_reason's wording, so rewording
+      # the message cannot turn a blip into a stop (AGORA on GRIP#10367).
+      if [ "$reason" != "$last_read_error" ]; then log "#$PR waiting ($reason)"; last_read_error="$reason"; fi
+      sleep "$POLL"
+      continue
+    fi
     if [[ "$reason" == "no AGORA verdict yet"* ]]; then
       # Not rated yet, or rated only for an older commit — AGORA may still be
-      # reviewing the latest one; keep polling within the TTL.
+      # reviewing the latest one; keep polling within the TTL. A fork's PR or a
+      # BLOCKED one is said once, because either can explain a long wait.
+      note=$(state_note "$state")
+      if [ -n "$note" ] && [ "$note" != "$last_note" ]; then log "#$PR waiting ($reason; $note)"; last_note="$note"; fi
+      [ -n "$note" ] || last_note=""
       sleep "$POLL"
       continue
     fi

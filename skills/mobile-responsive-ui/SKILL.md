@@ -2,7 +2,6 @@
 name: mobile-responsive-ui
 description: Enforce mobile-first responsive design for all frontend changes. Covers TailwindCSS, vanilla CSS, container queries, dvh units, and framework-specific patterns. Trigger on any HTML, CSS, template, or UI component modifications.
 version: 2.0.0
-effort: high
 updated: 2025-12-08
 ---
 

@@ -267,6 +267,36 @@ models:
   # OPENAI
   # ─────────────────────────────────────────────
 
+  - address: openai/gpt-6.3-astra
+    tier: frontier
+    paid: true
+    modality: text+vision
+    context_window: 1050000
+    evidence_documented: confirmed
+    evidence_served_public: not_claimed
+    evidence_account_served: unverified
+    evidence_working: unverified
+    tags: [frontier, reasoning, coding, vision, long-context, computer-use, agentic]
+    strengths:
+      - 1.05M context window (922K maximum input), 128K maximum output
+      - Tool calling via the Responses API; reasoning effort low/medium/high/xhigh/max
+      - Standard short-request pricing $8 input / $40 output per MTok
+    description: >
+      Released 2026-12-11; knowledge cutoff 2026-05-18 (OpenAI model,
+      migration and changelog pages, read 2026-12-13). Documented only;
+      public serving is not claimed for the direct OpenAI account.
+      Account-Served and WORKING: UNVERIFIED. Explicit address only: no
+      default, routing chain, council seat, judge or launch pin names it.
+      Standard pricing (developers.openai.com/api/docs/pricing, read
+      2026-12-13): through 272,000 prompt tokens $8/1M input, $40/1M output,
+      $0.40/1M cache reads and $10/1M 30-minute cache writes; above 272,000
+      the whole request reprices to $16 / $60 / $0.80 / $20. The 12-hour
+      cache-write rates ($20 / $40) do not fit the four-field cost tracker.
+      Reasoning effort supports low, medium, high, xhigh and max; none is not
+      supported. No model-specific temperature, top_p or logprobs refusal was
+      found: NOT DOCUMENTED, so the older GPT-6 sampling lock is not inherited.
+      API ID: gpt-6.3-astra.
+
   - address: openai/gpt-6.2-astra
     tier: frontier
     paid: true
@@ -1289,6 +1319,92 @@ models:
   # OPENROUTER (aggregator routes)
   # ─────────────────────────────────────────────
 
+  - address: openrouter/minimax/minimax-m4
+    tier: premium
+    paid: true
+    modality: text
+    context_window: 1000000
+    evidence_documented: confirmed
+    evidence_served_public: confirmed
+    evidence_account_served: unverified
+    evidence_working: unverified
+    tags: [reasoning, coding, agentic, long-context, passthrough]
+    strengths:
+      - 1M OpenRouter context and 524,288 advertised maximum completion
+      - Mandatory thinking for long agentic and coding work
+      - OpenRouter starting price $0.80 input / $3.10 output per MTok
+    description: >
+      MiniMax M4 through OpenRouter (direct vendor id MiniMax-M4; MiniMax
+      invocation/pricing pages and OpenRouter public model/endpoint catalogues,
+      read 2026-12-13). Documented and SERVED-PUBLIC: endpoint status 0 is
+      public catalogue health, not account access or a completion.
+      Account-Served and WORKING: UNVERIFIED. Explicit address only: no
+      default, routing chain, council seat, judge or launch pin names it.
+      Advertised starting price: $0.80/1M input, $3.10/1M output and $0.05/1M
+      cache reads; no universal cache-write price is published. OpenRouter
+      advertises 1,000,000 context and 524,288 maximum completion; the direct
+      API's 262,144 output maximum is a different surface. Thinking is
+      mandatory: the exact direct API rejects thinking.type=disabled and
+      reasoning_effort=none with HTTP 400. Direct fixed sampling values are not
+      copied onto OpenRouter. Route ID: minimax/minimax-m4.
+
+  - address: openrouter/amazon/ergo-1.0
+    tier: premium
+    paid: true
+    modality: text
+    context_window: 1048576
+    evidence_documented: confirmed
+    evidence_served_public: confirmed
+    evidence_account_served: unverified
+    evidence_working: unverified
+    tags: [reasoning, coding, agentic, long-context, passthrough]
+    strengths:
+      - 1,048,576 OpenRouter context and 131,072 maximum completion
+      - AWS model card marks the direct amazon.ergo-1.0 id Active
+      - OpenRouter starting price $1 input / $3 output per MTok
+    description: >
+      Amazon Ergo 1.0 through OpenRouter (direct Bedrock id amazon.ergo-1.0;
+      AWS model card Active, launched 2026-12-01; AWS and OpenRouter public
+      model/endpoint pages, read 2026-12-13). Documented and SERVED-PUBLIC:
+      returned endpoint status 0 is public catalogue health only.
+      Account-Served and WORKING: UNVERIFIED. Explicit address only: no
+      default, routing chain, council seat, judge or launch pin names it.
+      Advertised starting price and Bedrock Global rates: $1/1M input, $3/1M
+      output, $0.03/1M cache reads and $1.25/1M Global 30-minute cache writes.
+      US rates ($1.10 / $3.30 / $0.033) and third-party endpoint prices stay
+      distinct. Third-party context and output limits vary. AWS Chat
+      Completions documents HTTP 400 for reasoning effort none, so the generic
+      fixer omits none only for this exact model. Route ID: amazon/ergo-1.0.
+
+  - address: openrouter/qwen/qwen4-35b-a3b
+    tier: cheap
+    paid: true
+    modality: text
+    context_window: 1048576
+    evidence_documented: confirmed
+    evidence_served_public: confirmed
+    evidence_account_served: unverified
+    evidence_working: unverified
+    tags: [reasoning, coding, open-weight, long-context, passthrough]
+    strengths:
+      - 1,048,576 OpenRouter context; top_provider maximum completion 65,536
+      - Fourteen public endpoint variants across twelve providers
+      - Darkbloom int4 starting price $0.024 input / $0.144 output per MTok
+    description: >
+      Alibaba Qwen4 35B A3B through OpenRouter (direct id qwen4-35b-a3b;
+      Alibaba model/release/pricing pages and OpenRouter public model/endpoint
+      catalogues, read 2026-12-13). Documented and SERVED-PUBLIC: all fourteen
+      returned variants across twelve providers had endpoint status 0, which is
+      public catalogue health only. Account-Served and WORKING: UNVERIFIED.
+      Explicit address only: no default, routing chain, council seat, judge or
+      launch pin names it. The advertised starting price belongs to Darkbloom
+      int4: $0.024/1M input, $0.144/1M output and $0.0012/1M cache reads. It is
+      route-specific, so generic direct-Qwen and OpenRouter addresses remain
+      unpriced. Direct Singapore rates ($0.06 / $0.36 / $0.003) stay distinct.
+      The 65,536 top_provider output limit matches the starting endpoint;
+      endpoint maxima range from 32,768 to 943,718, and direct limits are not
+      universal OpenRouter limits. Route ID: qwen/qwen4-35b-a3b.
+
   - address: openrouter/deepseek/deepseek-v4-flash
     tier: cheap
     paid: true
@@ -1402,6 +1518,39 @@ models:
   # ─────────────────────────────────────────────
   # LOCAL / SELF-HOSTED
   # ─────────────────────────────────────────────
+
+  - address: ollama/qwen3.5-4b-uncensored-hauhaucs-aggressive:q4_k_m
+    tier: local
+    paid: false
+    # Documented input capabilities; Working evidence covers local text only.
+    modality: text+vision+video
+    context_window: 262144
+    evidence_documented: confirmed
+    evidence_served_public: not_claimed
+    evidence_account_served: confirmed
+    evidence_working: confirmed
+    tags: [local, open-weight, uncensored, multimodal]
+    strengths:
+      - Overall selection among these documented builds
+      - Documented 262K context and image/video input
+      - Explicit Q4_K_M alias pins the documented quantisation
+    description: >
+      Documented: the publisher card at
+      https://huggingface.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive/tree/c09cdbcdb1fefad6d335809d445621b5f5ba0c6e
+      describes 262K context and image/video input. Files:
+      Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf (2.6GB) and
+      mmproj-Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-BF16.gguf (645MB).
+      Served: Ollama /api/tags listed the exact alias on 2026-12-14 as digest
+      e8bc28749df2, 2.7GB, qwen35, 4.2B, Q4_K_M, with completion, tools and
+      thinking capabilities and num_ctx 8192. Working (text only): direct
+      /api/chat returned OK with default thinking and think:false. HAL
+      ProviderRegistry.chat returned OK with its caller defaults
+      temperature=0.7 and max_tokens=16384, finish_reason=stop and no fallback;
+      gemma3:12b returned OK and a nonsense id returned HTTP 404 in the same
+      run. A separate HAL 128-token cap probe returned empty content with
+      finish_reason=length because reasoning consumed the cap. Unproven:
+      image/video input, practical 262K-context operation, tool calling, and
+      the publisher's 0/465 refusal and zero-capability-loss claims.
 
   - address: ollama/gemma4:26b
     tier: local

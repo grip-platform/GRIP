@@ -1,7 +1,6 @@
 ---
 name: check-reachable
 description: Browse the full GRIP catalog of skills, modes and agents — every entry tagged by kind, with descriptions and triggers, including the ones never mentioned in CLAUDE.md or rules/*.md. Use to discover skills, modes or agents you didn't know existed, audit dead inventory, or search by keyword.
-effort: low
 status: Active
 version: 1.0.0
 triggers:

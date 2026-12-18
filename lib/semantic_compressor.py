@@ -345,10 +345,12 @@ class SemanticCompressor:
             index = json.loads(index_file.read_text(encoding='utf-8'))
         except (json.JSONDecodeError, IOError):
             return None
-        instances = index.get('instances', [])
-        if not instances:
+        from next_step_block import select_latest_instance
+
+        # The newest entry by serialized_at, not the last one (GRIP#10181).
+        latest = select_latest_instance(index.get('instances', []))
+        if not latest:
             return None
-        latest = instances[-1]
         inst_file = grip_dir / f"{latest['instance_id']}.json"
         if inst_file.exists():
             try:

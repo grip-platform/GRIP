@@ -587,9 +587,12 @@ class InstanceSerializer:
         if same_session:
             return max(same_session, key=lambda x: x.get('serialized_at', ''))
 
-        if instances:
-            most_recent_id = instances[-1]['instance_id']
-            most_recent_file = self.instances_dir / f"{most_recent_id}.json"
+        from next_step_block import select_latest_instance
+
+        # The newest entry by serialized_at, not the last one (GRIP#10181).
+        newest = select_latest_instance(instances)
+        if newest:
+            most_recent_file = self.instances_dir / f"{newest['instance_id']}.json"
             if most_recent_file.exists():
                 with open(most_recent_file, 'r', encoding='utf-8') as f:
                     return json.load(f)

@@ -2,7 +2,6 @@
 name: strategy-mode
 description: Routes strategic assessment through gap analysis, red-teaming, and decision locking. Use when /mode strategy is active.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode strategy

@@ -1,5 +1,5 @@
 ---
-description: Always-active reasoning protocol with mandatory user consultation. Harnesses native extended thinking and adds GRIP's six mechanical guards. With a question, runs a three-vendor trio (Fable 5.1, GPT-6 Astra, DeepSeek v4 Pro) that debates and falsifies before you synthesise.
+description: Always-active reasoning protocol with mandatory user consultation. Harnesses native extended thinking and adds GRIP's six mechanical guards. With a question, runs a three-vendor trio (Fable 5.2, GPT-6 Astra, Gemini 4 Carbon) that debates and falsifies before you synthesise.
 disable-model-invocation: false
 harness: universal
 ---

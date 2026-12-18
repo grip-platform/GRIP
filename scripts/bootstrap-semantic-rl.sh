@@ -45,16 +45,24 @@ log_warn() {
     echo "[$(date +%H:%M:%S)] [WARN] $*"
 }
 
+# The Python that makes the venv: python3, or python where only that one runs. On
+# Windows the name python3 belongs to the Microsoft Store. It passes `command -v`
+# and runs nothing (GRIP#10678).
+system_python() {
+    resolve_venv_python
+}
+
 check_python() {
     log "Checking Python..."
 
-    if ! command -v python3 &>/dev/null; then
-        log_error "python3 not found. Install Python 3.9+"
+    local python
+    if ! python="$(system_python)"; then
+        log_error "Found no Python that runs. Install Python 3.9+"
         return 1
     fi
 
     local version
-    version=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+    version=$("$python" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
 
     local major minor
     major=$(echo "$version" | cut -d. -f1)
@@ -77,8 +85,10 @@ check_python() {
 check_pip() {
     log "Checking that Python can give a venv its own pip..."
 
-    if ! python3 -c "import ensurepip" 2>/dev/null; then
-        log_error "python3 has no ensurepip, so a new venv would have no pip"
+    local python
+    python="$(system_python)"
+    if ! "$python" -c "import ensurepip" 2>/dev/null; then
+        log_error "$python has no ensurepip, so a new venv would have no pip"
         log "On Debian or Ubuntu: sudo apt install python3-venv"
         return 1
     fi
@@ -114,16 +124,11 @@ create_venv() {
 
     # Priority 2: System Python (python3 preferred, python fallback for Windows)
     if [[ -z "$python_path" ]]; then
-        if command -v python3 &>/dev/null; then
-            python_path=$(command -v python3)
-            log "  Using system Python: python3"
-        elif command -v python &>/dev/null; then
-            python_path=$(command -v python)
-            log "  Using system Python: python"
-        else
+        if ! python_path="$(system_python)"; then
             log_error "No suitable Python found"
             return 1
         fi
+        log "  Using system Python: $python_path"
     fi
 
     # Create venv if not exists

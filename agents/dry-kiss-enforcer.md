@@ -2,7 +2,8 @@
 name: dry-kiss-enforcer
 description: Enforces DRY (Don't Repeat Yourself) and KISS (Keep It Simple) principles to eliminate duplication and over-engineering
 model: haiku
-effort: low
+effort: high
+effort_reason: "Judges code. Not tested yet, and the other Haiku reviewer missed more at low."
 tier: 2
 tools:
   - Read

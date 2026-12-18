@@ -39,7 +39,7 @@ _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
-from claude_dir import get_claude_dir  # noqa: E402
+from claude_dir import get_claude_dir, install_dir  # noqa: E402
 from hypothesis_engine import (  # noqa: E402
     HYPOTHESIS_FILE,
     PROVENANCE_NAME,
@@ -52,7 +52,9 @@ GITHUB_CACHE = STATE_DIR / "github.json"
 DESK_FILE = STATE_DIR / "desk.json"
 DESK_DATA = STATE_DIR / "desk" / "data.json"
 DESK_PAGE = _LIB.parent / "apps" / "reference-desk" / "index.html"
-IDR_CHAIN = CLAUDE_DIR / "state" / "precog" / "idr.jsonl"
+# A linked worktree's own idr.jsonl is empty (state/ is gitignored); the real
+# chain a hypothesis was sealed onto lives in the worktree's install.
+IDR_CHAIN = install_dir(CLAUDE_DIR) / "state" / "precog" / "idr.jsonl"
 
 CACHE_TTL_S = 600
 GH_TIMEOUT_S = 15

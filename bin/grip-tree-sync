@@ -257,7 +257,7 @@ _skip_worktree_changed() {
 # decides WHEN to call it and folds the result into `rc`.
 _reconcile_settings_repair() {
     local tree="$1" out="" rc=0
-    out="$("$_SCRIPT_DIR/grip-settings-reconcile" --claude-dir "$tree" 2>&1)" || rc=$?
+    out="$(_settings_reconcile --claude-dir "$tree" 2>&1)" || rc=$?
     if [[ "$rc" -ne 0 ]]; then
         printf '%s\n' "$out" | sed 's/^/[grip-tree-sync] /' >&2
     elif [[ "$out" != *"nothing to do"* ]]; then
@@ -268,17 +268,29 @@ _reconcile_settings_repair() {
 
 _check_settings_arrived() {
     local tree="$1" out="" rc=0
-    out="$("$_SCRIPT_DIR/grip-settings-reconcile" --claude-dir "$tree" --check 2>&1)" || rc=$?
+    out="$(_settings_reconcile --claude-dir "$tree" --check 2>&1)" || rc=$?
     printf '%s\n' "$out" | sed 's/^/[grip-tree-sync] /'
     return "$rc"
 }
 
-# The interpreter for lib/tree_sync_resolve.py: the GRIP venv when there is one,
-# in either platform's layout, else a system python that actually runs. Both
-# rungs are resolve_venv_python's own. The resolver uses the standard library
-# only and signs nothing, so the system rung is a genuine fallback here. The
-# helper is sourced here rather than at the top because this only ever runs in a
-# command substitution, so its PYTHONIOENCODING default stays out of the sync.
+# The tool by an interpreter that runs, and not by its own first line: on Windows
+# the name python3 belongs to the Microsoft Store and runs nothing.
+_settings_reconcile() {
+    local python=""
+    if ! python="$(_resolver_python)"; then
+        echo "grip-settings-reconcile: found no Python that runs, so settings.json was not looked at"
+        return 1
+    fi
+    "$python" "$_SCRIPT_DIR/grip-settings-reconcile" "$@"
+}
+
+# The interpreter for lib/tree_sync_resolve.py and grip-settings-reconcile: the
+# GRIP venv when there is one, in either platform's layout, else a system python
+# that actually runs. Both rungs are resolve_venv_python's own. Both programs use
+# the standard library only and sign nothing, so the system rung is a genuine
+# fallback here. The helper is sourced here rather than at the top because this
+# only ever runs in a command substitution, so its PYTHONIOENCODING default stays
+# out of the sync.
 _resolver_python() {
     source "$_SCRIPT_DIR/../scripts/lib/venv-utils.sh" || return 1
     resolve_venv_python "${CLAUDE_DIR:-$HOME/.claude}/venv"

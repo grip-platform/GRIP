@@ -59,8 +59,11 @@ _CREDIT_RE = re.compile(r"credit[^\n]*?(too low|balance|low)", re.I)
 _LIMITS = (("WEEKLY", _WEEKLY_RE), ("SESSION", _SESSION_RE))
 
 #: One turn, no tools, and nothing of this machine's: a probe must never run its hooks
-#: (they record usage caps and can switch billing) or load its MCP servers.
-_PROBE_FLAGS = ("--max-turns", "1", "--tools", "", "--strict-mcp-config",
+#: (they record usage caps and can switch billing) or load its MCP servers. --safe-mode
+#: also keeps CLAUDE.md, rules, skills and output styles out: measured 2026-12-11 from
+#: the GRIP tree, a probe carried 99,155 tokens of context without it and 5,140 with it,
+#: spending the very limit it reads.
+_PROBE_FLAGS = ("--max-turns", "1", "--tools", "", "--strict-mcp-config", "--safe-mode",
                 "--settings", '{"disableAllHooks":true}', "--output-format", "json")
 #: Claude Code starts its advisory stderr lines with a warning sign.
 _ADVISORY = "⚠"

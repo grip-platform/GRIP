@@ -2,7 +2,6 @@
 name: osa-phone-action
 description: Inbound WhatsApp → macOS OSA action bridge. Decodes WhatsApp messages in the format "/osa <script>" or "/mac <script>" from authorised JIDs and dispatches to the HAL OSA registry. The inbound half of the phone bridge (outbound is /send-to-phone).
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-02
 triggers:

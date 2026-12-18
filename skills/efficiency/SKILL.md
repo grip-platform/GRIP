@@ -2,7 +2,6 @@
 name: efficiency
 description: The be-all-and-end-all token optimiser and fleet watch. Executes any task at minimum token cost without dropping facts — tier-0 retrieval before any read, fold-compressed ingestion for large inputs, depth-0 main-thread bias, single-pass correct-by-construction writes, batched tool calls, a pre-registered token-budget hypothesis verified at completion — and keeps every fleet, loop and workflow it starts watched, so nothing sits stuck or burns tokens. Use when the operator invokes /efficiency (formerly /efficient), demands "least tokens possible" / "optimal efficiency", asks whether the fleets are stuck or burning, or wraps another command for maximum efficiency.
 status: Active
-effort: low
 version: 2.0.0
 triggers:
   - "/efficiency"

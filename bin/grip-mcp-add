@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Add an MCP server to Claude Code and keep its token off the command line.
+
+usage: grip-mcp-add SERVER [--secret NAME]... [--env NAME=VALUE]... -- COMMAND [ARG]...
+
+Run it in your own terminal, outside Claude Code. It asks for each --secret and shows nothing as
+you type, or takes it from an environment variable of that name. The server then goes to
+`claude mcp add-json SERVER -` on standard input, so the token is in no argument, no shell history
+and no chat. Claude Code 2.1.327 or newer reads it there, and keeps it in ~/.claude.json for all
+your projects.
+"""
+import argparse
+import getpass
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+SECRET_NAME = re.compile(r"(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|KEY)$", re.IGNORECASE)
+
+
+def stop(reason):
+    """Say why nothing was added, and end."""
+    print("grip-mcp-add: " + reason, file=sys.stderr)
+    raise SystemExit(2)
+
+
+def read_arguments(argv):
+    """The server's name and the options stand before the first `--`, and its own command after it."""
+    cut = argv.index("--") if "--" in argv else len(argv)
+    parser = argparse.ArgumentParser(prog="grip-mcp-add", usage=__doc__.split("usage: ")[1].splitlines()[0],
+                                     description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("server", metavar="SERVER")
+    parser.add_argument("--secret", action="append", default=[], metavar="NAME")
+    parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")
+    arguments = parser.parse_args(argv[:cut])
+    arguments.command = argv[cut + 1:]
+    if not arguments.command:
+        parser.error("name the server's command after --, such as: -- npx -y PACKAGE")
+    return arguments
+
+
+def plain_values(pairs):
+    """The --env values. One that is named like a secret is refused, and its value is not repeated."""
+    values = {}
+    for pair in pairs:
+        name, equals, value = pair.partition("=")
+        if not name or not equals:
+            stop("--env takes NAME=VALUE")
+        if SECRET_NAME.search(name):
+            stop(f"{name} is named like a secret, so use --secret {name}. The value that you typed is now in your "
+                 "shell history: make a new one.")
+        values[name] = value
+    return values
+
+
+def secret_value(name):
+    """The secret from the environment, or else typed on a terminal that does not show it."""
+    value = os.environ.get(name, "")
+    if not value:
+        if not sys.stdin.isatty():
+            stop(f"{name} is not in the environment, and there is no terminal to ask for it")
+        value = getpass.getpass(f"{name} (nothing shows as you type): ").strip()
+    return value or stop(f"{name} is empty, so nothing was added")
+
+
+def main(argv):
+    arguments = read_arguments(argv)
+    if os.environ.get("CLAUDECODE"):
+        stop("run this in your own terminal. Inside a session Claude Code refuses it, and a token typed there "
+             "stays in the chat's history")
+    claude = shutil.which("claude") or stop("Claude Code is not on your PATH")
+    values = plain_values(arguments.env)
+    values.update({name: secret_value(name) for name in arguments.secret})
+    server = {"type": "stdio", "command": arguments.command[0], "args": arguments.command[1:], "env": values}
+    run = subprocess.run([claude, "mcp", "add-json", "--scope", "user", arguments.server, "-"],
+                         input=json.dumps(server), text=True)
+    if run.returncode:
+        print("grip-mcp-add: Claude Code did not add the server. This needs version 2.1.327 or newer.", file=sys.stderr)
+    return run.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

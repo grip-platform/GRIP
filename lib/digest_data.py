@@ -22,6 +22,8 @@ import re
 from pathlib import Path
 from typing import TypedDict
 
+from path_encoding import encode_project_path
+
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
 
 
@@ -44,9 +46,14 @@ class DigestData(TypedDict, total=False):
 
 
 def _get_encoded_path(project_dir: str | None = None) -> str:
-    """Encode a project path for GRIP's project directory structure."""
-    cwd = project_dir or os.getcwd()
-    return cwd.replace("/", "-").replace(".", "-")
+    """Name the project's folder under projects/ the way Claude Code names it.
+
+    The shared encoder turns each slash, backslash, colon, dot and space of the
+    path into '-'. The hand-made name it replaces kept the drive and the
+    backslashes on Windows, so the name was an absolute path, and joining it
+    onto CLAUDE_DIR / "projects" led to a folder outside CLAUDE_DIR.
+    """
+    return encode_project_path(project_dir or os.getcwd())
 
 
 def parse_achievements() -> list[str]:
@@ -88,7 +95,7 @@ def parse_active_state(encoded: str | None = None) -> list[str]:
     if not mem_path.exists():
         return items
     try:
-        text = mem_path.read_text()
+        text = mem_path.read_text(encoding="utf-8", errors="replace")
         in_current = False
         for line in text.splitlines():
             if line.startswith("## Current Work"):
@@ -123,7 +130,7 @@ def read_genome_summary() -> GenomePulse | None:
     if not genome_path.exists():
         return None
     try:
-        g = json.loads(genome_path.read_text())
+        g = json.loads(genome_path.read_text(encoding="utf-8"))
         genes = g.get("genes", {})
         top = sorted(
             genes.items(),

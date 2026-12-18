@@ -1006,7 +1006,8 @@ verify_settings_hooks() {
         log_error "settings.json not found"
         return 1
     fi
-    if ! command -v python3 &>/dev/null; then
+    local py
+    if ! py="$(resolve_venv_python "$CLAUDE_DIR/venv")"; then
         log_error "Python is required for canonical settings validation"
         return 1
     fi
@@ -1014,7 +1015,7 @@ verify_settings_hooks() {
         log_error "Canonical reference, registry, or validator is missing"
         return 1
     fi
-    if ! python3 "$validator" \
+    if ! "$py" "$validator" \
         --settings "$settings_file" \
         --reference "$reference_file" \
         --registry "$registry_file" \
@@ -1033,7 +1034,7 @@ verify_git_crypt_status() {
     fi
 
     local py
-    py="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo "")"
+    py="$(resolve_venv_python "$CLAUDE_DIR/venv")" || py=""
     if [[ -n "$py" ]]; then
         local _sentinel=""
         for _s in "facts/identity.md" "facts/team.md"; do
@@ -1043,15 +1044,17 @@ verify_git_crypt_status() {
             fi
         done
         if [[ -n "$_sentinel" ]]; then
+            # The path is an argument: Git Bash translates /c/... for a Windows Python
+            # there, and not inside the code.
             local _is_enc
             _is_enc=$("$py" -c "
 import sys
 try:
-    with open('${_sentinel}', 'rb') as f:
+    with open(sys.argv[1], 'rb') as f:
         print('yes' if f.read(9) == b'\x00GITCRYPT' else 'no')
 except Exception:
     print('unknown')
-" 2>/dev/null)
+" "$_sentinel" 2>/dev/null)
             if [[ "$_is_enc" == "no" ]]; then
                 log_success "git-crypt unlocked"
             else
@@ -1064,9 +1067,11 @@ except Exception:
 }
 
 verify_kono_installation() {
-    local venv_python="$CLAUDE_DIR/venv/bin/python3"
+    local venv_python
+    venv_python="$(resolve_venv_python "$CLAUDE_DIR/venv")" || venv_python=""
 
-    if [[ ! -x "$venv_python" ]]; then
+    # The resolver can answer with a system Python. Only the venv's own counts here.
+    if [[ "$venv_python" != "$CLAUDE_DIR/venv/"* ]]; then
         log_info "Python venv not found, KONO features disabled"
         return 0
     fi
@@ -1180,7 +1185,7 @@ verify_signing_capability() {
         return 1
     fi
 
-    if "$venv_python" -c "import sys; sys.path.insert(0, '$CLAUDE_DIR/lib'); from pq_reexec import can_dual_sign; raise SystemExit(0 if can_dual_sign() else 1)" 2>/dev/null; then
+    if "$venv_python" -c "import sys; sys.path.insert(0, sys.argv[1]); from pq_reexec import can_dual_sign; raise SystemExit(0 if can_dual_sign() else 1)" "$CLAUDE_DIR/lib" 2>/dev/null; then
         log_success "Signing capability confirmed (Ed25519 + ML-DSA-65)."
         return 0
     fi
@@ -1600,9 +1605,9 @@ ensure_rtk() {
 ensure_cloudflared() {
     local py
     local helper
-    py="$(command -v python3 || command -v python || echo "")"
+    py="$(resolve_venv_python "$CLAUDE_DIR/venv")" || py=""
     if [ -z "$py" ]; then
-        log_warn "python3 not found — skipping cloudflared check (needed by grip-cos)"
+        log_warn "Found no Python that runs — skipping cloudflared check (needed by grip-cos)"
         return 0
     fi
     helper="$CLAUDE_DIR/lib/ensure_cloudflared.py"
@@ -1713,7 +1718,13 @@ run_update() {
             # two-way merge below back on the operator's own file, matching
             # that original behaviour instead of a new, narrower one.
             if [[ -n "$settings_snapshot" && -n "$settings_old_head" ]]; then
-                if "$CLAUDE_DIR/bin/grip-settings-reconcile" --claude-dir "$CLAUDE_DIR" --after-pull \
+                # Not by the tool's own first line: on Windows its name python3 belongs to the
+                # Microsoft Store and runs nothing.
+                local settings_python=""
+                settings_python="$(resolve_venv_python "$CLAUDE_DIR/venv")" \
+                    || log_warn "found no Python that runs, neither in the GRIP venv nor on PATH"
+                if [[ -n "$settings_python" ]] \
+                    && "$settings_python" "$CLAUDE_DIR/bin/grip-settings-reconcile" --claude-dir "$CLAUDE_DIR" --after-pull \
                     --old-head "$settings_old_head" --snapshot "$settings_snapshot"; then
                     log_success "settings.json composed against the pull"
                     settings_composed=true

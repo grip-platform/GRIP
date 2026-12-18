@@ -144,9 +144,12 @@ def _read_generation(index_path: Path) -> Optional[int]:
     """
     if not index_path.exists():
         return None
+    # The index is UTF-8. Read with the platform default, it raised on Windows at a byte
+    # cp1252 cannot decode (0x9D, in U+201D). ValueError covers UnicodeDecodeError and
+    # json.JSONDecodeError alike, so a corrupt index reads as no history (GRIP#10181).
     try:
-        data = json.loads(index_path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
     # D2-correct: the latest instance is max(serialized_at), NOT instances[-1]
     # (concurrent/retried saves append out of wall-clock order). The shared

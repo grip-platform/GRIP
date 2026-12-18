@@ -158,16 +158,12 @@ else
     echo "  Fix: Run ~/.claude/scripts/install.sh"
 fi
 
-# 8. Python available
-PYTHON_CMD=""
-if command -v python3 &>/dev/null; then
-    PYTHON_CMD="python3"
-elif command -v python &>/dev/null; then
-    PYTHON_CMD="python"
-fi
-
-if [[ -n "$PYTHON_CMD" ]]; then
-    py_version=$($PYTHON_CMD --version 2>&1)
+# 8. Python available: one that runs, and not only a name. On Windows the name
+# python3 belongs to the Microsoft Store and runs nothing (GRIP#10678).
+# The helper is loaded in a subshell: a missing or damaged one counts as no Python,
+# and the checks below still run.
+if PYTHON_CMD="$(source "$SCRIPT_DIR/lib/venv-utils.sh" 2>/dev/null && resolve_venv_python)"; then
+    py_version=$("$PYTHON_CMD" --version 2>&1)
     pass "Python available ($py_version)"
 else
     warn "Python NOT found (some GRIP features require Python)"

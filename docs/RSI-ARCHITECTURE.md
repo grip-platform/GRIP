@@ -87,7 +87,6 @@ Layer 0: Utility functions (logging, validation, JSON ops)
 | `./optim.sh audit` | 1 | Run efficiency audit on recent history |
 | `./optim.sh generate` | 2 | Generate skill from detected pattern |
 | `./optim.sh create-agents` | 2.5 | Auto-detect and create agent definitions |
-| `./optim.sh install-mcp` | 2.6 | Install required MCP servers |
 | `./optim.sh optimize` | 3 | Meta-optimization (recursion) |
 | `./optim.sh optimize-agents` | 3.5 | Analyze and optimize agent performance |
 | `./optim.sh cycle` | 4 | Full improvement cycle (all layers) |

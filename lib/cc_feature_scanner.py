@@ -37,7 +37,8 @@ if _LIB_DIR not in sys.path:
 
 # Bare sibling imports are this module's form: _LIB_DIR above puts lib/ itself
 # on sys.path, where rea_auto_harness.py puts the repo root and writes `lib.X`.
-from atomic_write import atomic_write  # noqa: E402
+from _compat import ensure_utf8_stdio  # noqa: E402
+from atomic_write import atomic_write, read_text_with_new_tries  # noqa: E402
 from file_lock import FileLock  # noqa: E402
 from harness_ledger_seal import seal_harness_decision  # noqa: E402
 
@@ -151,9 +152,14 @@ def _ensure_dirs() -> None:
 
 
 def _load_harness_state() -> dict:
-    """Load the harness tracking state file."""
+    """Load the harness tracking state file.
+
+    Two of the three callers hold no lock, and Windows refuses a read while
+    another process replaces the ledger. The shared reader tries such a read
+    again. An error that stays is raised, never answered as an empty ledger.
+    """
     if HARNESS_STATE_FILE.exists():
-        return json.loads(HARNESS_STATE_FILE.read_text(encoding="utf-8"))
+        return json.loads(read_text_with_new_tries(HARNESS_STATE_FILE))
     return {"harnessed": {}}
 
 
@@ -218,23 +224,35 @@ def _harness_key(version: str, title: str) -> str:
 
 
 def _load_validation_adjustments() -> dict[str, int]:
-    """Load validation score adjustments from disk."""
+    """Load validation score adjustments from disk.
+
+    The scan reads this file with no lock while a validation may replace it,
+    and Windows refuses such a read. The shared reader tries it again. An error
+    of the read that stays is raised, never answered as no adjustments: a
+    validation would then save its one row over the file. A file that does not
+    parse still answers no adjustments, as before.
+    """
     if VALIDATION_ADJUSTMENTS_FILE.exists():
         try:
-            return json.loads(
-                VALIDATION_ADJUSTMENTS_FILE.read_text(encoding="utf-8")
-            )
-        except (json.JSONDecodeError, OSError):
+            return json.loads(read_text_with_new_tries(VALIDATION_ADJUSTMENTS_FILE))
+        except json.JSONDecodeError:
             pass
     return {}
 
 
 def _save_validation_adjustments(adjustments: dict[str, int]) -> None:
-    """Persist validation score adjustments."""
+    """Persist validation score adjustments.
+
+    The write is atomic, so the scan, which reads with no lock, sees the whole
+    old file or the whole new one. Until 2026-12-10 it was a plain write, which
+    empties the file before it writes: a load at that instant answered no
+    adjustments. This is the unlocked primitive. Load, change and save go
+    through `adjust_score_from_validation`, which holds the lock.
+    """
     _ensure_dirs()
-    VALIDATION_ADJUSTMENTS_FILE.write_text(
+    atomic_write(
+        VALIDATION_ADJUSTMENTS_FILE,
         json.dumps(adjustments, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
     )
 
 
@@ -278,15 +296,22 @@ def adjust_score_from_validation(feature_id: str, passed: bool) -> None:
     Passing validations add a +10 boost; failing validations apply a -15
     penalty. The most recent validation result wins (not cumulative).
 
+    Load, change and save run under one sidecar lock, as the ledger's
+    transaction does. Measured on 2026-12-10 in a constructed load, where two
+    processes adjusted at once: with the plain write and no lock 43 of 900
+    rows stayed, with the atomic write and no lock 652 of 900, and no call
+    raised an error. With the lock every row stayed.
+
     Args:
         feature_id: The feature key in "version::title" format.
         passed: Whether the validation passed.
     """
-    adjustments = _load_validation_adjustments()
-    adjustments[feature_id] = (
-        VALIDATION_PASS_BOOST if passed else VALIDATION_FAIL_PENALTY
-    )
-    _save_validation_adjustments(adjustments)
+    with FileLock(VALIDATION_ADJUSTMENTS_FILE, timeout=HARNESS_LOCK_TIMEOUT_SEC, sidecar=True):
+        adjustments = _load_validation_adjustments()
+        adjustments[feature_id] = (
+            VALIDATION_PASS_BOOST if passed else VALIDATION_FAIL_PENALTY
+        )
+        _save_validation_adjustments(adjustments)
 
 
 def _decided_result(
@@ -434,6 +459,11 @@ def _read_release(path: Path) -> dict | None:
     path has already gone, the archive copy is the same file — read it rather
     than dropping the release from the corpus.
 
+    A refresh may replace the listed file at this instant, and Windows refuses
+    such a read. The shared reader tries it again. Measured on 2026-12-10 in a
+    constructed load with the plain read: a scan beside a refresh named a sound
+    release unreadable in 31 of 441 scans.
+
     Returns None only when the release is genuinely unreadable, which the caller
     reports rather than swallows.
     """
@@ -444,7 +474,7 @@ def _read_release(path: Path) -> dict | None:
 
     for candidate in candidates:
         try:
-            return json.loads(candidate.read_text(encoding="utf-8"))
+            return json.loads(read_text_with_new_tries(candidate))
         except FileNotFoundError:
             continue
         except (json.JSONDecodeError, OSError):
@@ -1073,6 +1103,11 @@ def _cli_reconcile() -> None:
 
 def main() -> None:
     """CLI entry point."""
+    # A release title can hold an arrow or another character that cp1252 lacks.
+    # With the output going to a file or to another program on Windows, print()
+    # raised UnicodeEncodeError: `scan` and `unharnessed` ended with exit 1, and
+    # `mark` did so after its row was in the ledger (measured 2026-12-10).
+    ensure_utf8_stdio()
     commands = {
         "scan": _cli_scan,
         "unharnessed": _cli_unharnessed,

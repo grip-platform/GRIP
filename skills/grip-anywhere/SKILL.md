@@ -2,7 +2,6 @@
 name: grip-anywhere
 description: Point GRIP at any GitHub repository — analyse repo health, surface P0/P1 issues, generate an RSI improvement plan WITHOUT touching upstream. Stealth-by-default. Pairs with /sneak, /stealth, /140-85 --mission, /cross-repo-topology, /absorb-graph.
 status: Active
-effort: medium
 version: 0.2.0
 triggers:
   - "/grip-anywhere"

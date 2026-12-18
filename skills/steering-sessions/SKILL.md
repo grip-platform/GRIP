@@ -2,7 +2,6 @@
 name: steering-sessions
 description: Non-disruptive session steering dispatcher for queuing fixes, enhancements, TODOs, and investigations during active loops.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-03-09
 generation: 470

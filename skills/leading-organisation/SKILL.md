@@ -2,7 +2,6 @@
 name: leading-organisation
 description: Founder operating system for strategic decisions, team leadership, and technical authority maintenance. Use when making business decisions, reviewing team dynamics, or balancing coding vs leading.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /founder

@@ -12,15 +12,18 @@ Each source module exposes the same surface:
 """
 from __future__ import annotations
 
-from . import github_repo, ietf, mail_replies, mentions, search_console, vercel_site
+from . import github_repo, ietf, ietf_lists, issue_watch, mail_replies, mentions, search_console, vercel_site
 
 SOURCES = {
     mail_replies.NAME: mail_replies,
     github_repo.NAME: github_repo,
+    issue_watch.NAME: issue_watch,
     ietf.NAME: ietf,
+    ietf_lists.NAME: ietf_lists,
     mentions.NAME: mentions,
     vercel_site.NAME: vercel_site,
     search_console.NAME: search_console,
 }
 
-__all__ = ["SOURCES", "github_repo", "ietf", "mail_replies", "mentions", "search_console", "vercel_site"]
+__all__ = ["SOURCES", "github_repo", "ietf", "ietf_lists", "issue_watch", "mail_replies", "mentions", "search_console",
+           "vercel_site"]

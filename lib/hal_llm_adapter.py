@@ -524,6 +524,28 @@ def _infer_with_tools_call(
         return None
 
 
+def _call_usage():
+    """lib/call_usage.py, by whichever name this process can import it."""
+    try:
+        from lib import call_usage
+    except ImportError:  # run with lib/ on sys.path and not the repo root
+        import call_usage  # type: ignore[no-redef]
+    return call_usage
+
+
+def _note_call_usage(result: object) -> None:
+    """Note one HAL response's usage block on this thread, or None when it has none, so
+    /connect's cost brake can settle a reservation to the call's real cost
+    (lib/call_usage.py). Every response is noted, answered or not: an empty answer
+    may still have billed its thinking."""
+    _call_usage().add(result.get("usage") if isinstance(result, dict) else None)
+
+
+def _in_metered_call() -> bool:
+    """Whether /connect's meter is metering a call on this thread (lib/call_usage.py)."""
+    return _call_usage().metered()
+
+
 def _usage_tokens(usage: object) -> tuple[int, int]:
     """Extract ``(input, output)`` token counts from a provider/server usage block.
 
@@ -548,8 +570,9 @@ def _record_grip_infer_usage(result: Optional[dict], audit: bool) -> None:
 
     Fail-open by construction (``record_usage`` swallows); guarded here too so a
     malformed result never touches the syscall return path. Tokens come from the
-    server ``usage`` block when present — the normalised GripInferResult drops
-    them, so absence -> 0, never fabricated (R0).
+    server ``usage`` block, which HAL has sent as ``input_tokens`` and
+    ``output_tokens`` since HAL#632 (2026-10-03). A missing block counts as 0,
+    never fabricated (R0).
     """
     if not isinstance(result, dict) or not result.get("ok"):
         return
@@ -618,8 +641,10 @@ def _grip_infer_call(
             body, {}, timeout_s,
         )
     except Exception as exc:  # ConnectionRefused/HTTPError/timeout/bad JSON
+        _note_call_usage(None)  # a timeout may still bill: a settler keeps the worst case
         _emit_grip_infer_hint(f"hal-server /api/infer: {exc}")
         return None
+    _note_call_usage(result)
     _record_grip_infer_usage(result, audit)
     return result
 
@@ -713,14 +738,14 @@ def _gateway_call(prompt: str, model: str, timeout_s: float,
     fell back to one model wearing N names.
 
     Only reached when a PIN was explicitly refused, so the ordinary path is
-    byte-identical. The provider prefix is stripped because the gateway wants
-    the bare id — ``openai/gpt-6-astra`` sent verbatim is rejected by OpenAI as
-    an invalid model ID.
+    byte-identical. Only the outer provider prefix is stripped because the
+    gateway wants the route id — ``openai/gpt-6-astra`` becomes ``gpt-6-astra``,
+    while ``openrouter/minimax/minimax-m4`` stays nested as ``minimax/minimax-m4``.
     """
     token = _gateway_token()
     if not token:
         return None
-    bare = model.split("/")[-1] if model else ""
+    bare = model.split("/", 1)[-1] if model else ""
     if not bare:
         return None
     body: dict = {"model": bare, "messages": [{"role": "user", "content": prompt}]}
@@ -734,7 +759,9 @@ def _gateway_call(prompt: str, model: str, timeout_s: float,
             timeout_s,
         )
     except Exception:
+        _note_call_usage(None)  # a timeout may still bill: a settler keeps the worst case
         return None
+    _note_call_usage(result)
     return _gateway_reply(result, model, bare)
 
 
@@ -821,11 +848,26 @@ def _voice_no_answer(result: Optional[dict], model: Optional[str], pin: bool, re
 _BUDGET_RETRY_TOKENS = 64000
 # HAL's refusals of a pinned call that the gateway may still be able to serve.
 _PIN_REFUSALS = ("provider_pin_violation", "unknown_model")
+# The one of them HAL may send after it has dispatched, and paid for, an attempt.
+# unknown_model refuses a bare id before anything is dispatched (HAL#649).
+_MAYBE_BILLED_REFUSAL = "provider_pin_violation"
 
 
 def _error_code(result: Optional[dict]) -> Optional[str]:
     """HAL's error code on an /api/infer result, or None."""
     return result.get("error_code") if isinstance(result, dict) else None
+
+
+def _resend_through_gateway(code: Optional[str]) -> bool:
+    """Whether a pin HAL refused with ``code`` is sent again through HAL's gateway.
+
+    Inside a call /connect's meter is metering, a refusal HAL may have paid an
+    attempt for is not: the gateway's would be a second paid attempt behind one
+    reservation (GRIP#10881). An unknown_model refusal still goes, because HAL
+    billed nothing for it, so the gateway's attempt is the only one."""
+    if code not in _PIN_REFUSALS:
+        return False
+    return code != _MAYBE_BILLED_REFUSAL or not _in_metered_call()
 
 
 def _retry_with_budget(result: Optional[dict], prompt: str, model: Optional[str],
@@ -887,8 +929,10 @@ def _query_grip_infer(
     result = _retry_with_budget(result, eff_prompt, model, audit, call_kwargs)
     # A pin the ladder cannot serve is not a dead end: the gateway can. Keyed on
     # HAL's own explicit refusal codes (a pinned bare id is unknown_model since
-    # HAL#649), so nothing else changes route.
-    if model and _error_code(result) in _PIN_REFUSALS:
+    # HAL#649), so nothing else changes route. Inside a metered call, a refusal
+    # HAL may have paid an attempt for is final (GRIP#10881): the call fails
+    # here, and the caller's next rung takes over with a reservation of its own.
+    if model and _resend_through_gateway(_error_code(result)):
         # The caller's budget goes along, and only when set, so an unbudgeted
         # call reaches the gateway exactly as before.
         budget = {} if max_tokens is None else {"max_tokens": max_tokens}

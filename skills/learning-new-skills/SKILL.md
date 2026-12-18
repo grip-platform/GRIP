@@ -5,7 +5,6 @@ description: >
   Orchestrates autonomous-learning, creating-skills, and self-improvement.
   Use when /learn invoked, teaching moments detected, or [GRIP LEARNING] in hook output.
 status: Active
-effort: high
 version: 1.0.0
 priority: PARAMOUNT
 triggers:

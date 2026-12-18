@@ -7,6 +7,8 @@
 #
 # After sourcing, GRIP_TMP_DIR is exported and all grip_*_path()
 # functions are available. Never re-derive the temp dir inline.
+# It also puts the Python that is started afterwards into UTF-8 mode
+# (PYTHONUTF8, below).
 
 # ---------------------------------------------------------------------------
 # GRIP_TMP_DIR
@@ -16,6 +18,18 @@
 if [[ -z "${GRIP_TMP_DIR:-}" ]]; then
     GRIP_TMP_DIR="${TMPDIR:-${TEMP:-${TMP:-/tmp}}}"
     export GRIP_TMP_DIR
+fi
+
+# ---------------------------------------------------------------------------
+# PYTHONUTF8
+#   The shell hooks load this file and then start Python themselves, past
+#   lib/grip-python.sh and scripts/lib/venv-utils.sh. UTF-8 mode, unless
+#   somebody chose a value: on Windows, text with no encoding named otherwise
+#   goes through the ANSI code page. The reason in full is in
+#   scripts/lib/venv-utils.sh, which sets the same two names (GRIP#6821).
+# ---------------------------------------------------------------------------
+if [[ -z "${PYTHONUTF8:-}" ]]; then
+    export PYTHONUTF8=1 GRIP_SET_PYTHONUTF8=1
 fi
 
 # ---------------------------------------------------------------------------

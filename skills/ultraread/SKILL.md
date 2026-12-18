@@ -2,7 +2,6 @@
 name: ultraread
 description: Multi-model comprehension council. Take a target file (a spec, a source file or a saved PR diff), N models read it in parallel, structured analyses synthesised with cross-model agreement scores. Joins /ultrathink, /ultraplan, /ultrareview as the comprehension limb of the ultra* family.
 command: /ultraread
-effort: medium
 version: 1.0.0
 triggers:
   - /ultraread

@@ -2,7 +2,6 @@
 name: mcp-mode-protocol
 description: Mode management protocol for Web/Mobile surfaces via MCP tools
 status: Active
-effort: medium
 version: 1.0.0
 priority: PARAMOUNT
 triggers:

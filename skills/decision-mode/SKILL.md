@@ -2,7 +2,6 @@
 name: decision-mode
 description: Routes structured decisions through bias-aware weighted analysis with cognitive checks, the operator locking criteria and close calls through the /hitl family (/asking-users, /creating-wizards, /hitl-decision-matrix), and a council gate that decides mechanically first whether a /broly council should sit at all. Use when /mode decision is active or /decision-mode-orchestration is invoked.
 status: Active
-effort: medium
 version: 2.0.1
 triggers:
   - /mode decision

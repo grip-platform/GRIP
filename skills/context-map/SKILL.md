@@ -2,7 +2,6 @@
 name: context-map
 description: Generate and maintain path-scoped context rules for feature areas. Proactive context injection so Claude understands multi-actor flows before writing code.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/context-map"

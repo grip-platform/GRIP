@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.audit_chain import Verdict
+from lib.claude_dir import install_dir
 from lib.context_head import _session_path, read_head, write_head
 from lib.idr_forest import (
     IdrForestError,
@@ -77,8 +78,10 @@ __all__ = [
 # regardless; the anchor gives it an exogenous root per exogenous-anchor-law.
 _GENESIS_ANCHOR = "council:context-chain-genesis"
 
+# CLAUDE_DIR, or for a linked worktree its install's folder (lib.claude_dir.install_dir),
+# the same rule that places the pointer heading this chain.
 _DEFAULT_CHAIN_PATH = (
-    Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+    install_dir(Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude")))
     / "state" / "precog" / "context.jsonl"
 )
 

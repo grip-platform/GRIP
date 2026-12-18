@@ -54,23 +54,23 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 _LIB = Path(__file__).resolve().parent.parent / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 import settings_merge as sm  # noqa: E402
+from atomic_write import atomic_write, read_bytes_with_new_tries  # noqa: E402
 
 _NON_ENV_STRUCTURAL = frozenset({"hooks", "permissions", "env"})
 
 
 def _git(claude_dir: Path, *args: str) -> str:
     done = subprocess.run(
-        ["git", "-C", str(claude_dir), *args], capture_output=True, text=True, timeout=60)
+        ["git", "-C", str(claude_dir), *args], capture_output=True, timeout=60)
     if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip() or f"git {args[0]} failed")
-    return done.stdout
+        raise RuntimeError(done.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
+    return done.stdout.decode("utf-8")
 
 
 def _tracked_settings(claude_dir: Path) -> dict:
@@ -117,7 +117,7 @@ def _print_diff(diff: dict[str, list[str]]) -> None:
 
 def _load_inputs(claude_dir: Path, settings_file: Path) -> tuple[dict, dict]:
     theirs = _tracked_settings(claude_dir)
-    ours = json.loads(settings_file.read_text())
+    ours = json.loads(read_bytes_with_new_tries(settings_file))
     return theirs, ours
 
 
@@ -143,29 +143,14 @@ def _run_dry_run(merged: dict, ours: dict, notes: list[dict]) -> int:
     return 0
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
-    """Write via a temp file + rename, same directory, so a crash mid-write
-    never leaves `path` holding neither its prior content nor the new one
-    (review finding F13 on PR #8719: `_run_after_pull`'s own restore step
-    used a plain write_bytes, the one place in this file's write path that
-    was not crash-safe this way -- everything downstream of it already is,
-    through write_settings_three_way's own atomic replace)."""
-    handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".restore")
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(data)
-        os.replace(scratch, path)
-    except BaseException:
-        Path(scratch).unlink(missing_ok=True)
-        raise
-
-
 def _backup_or_refuse(claude_dir: Path, settings_file: Path) -> bool:
     """bin/grip-backup, outside the repo -- never a settings.json.* file left
-    in the tree (plan-v4 C5). True on success; prints and returns False."""
+    in the tree (plan-v4 C5). True on success; prints and returns False.
+
+    Started through this interpreter: Windows cannot start a script by its path."""
     backup = subprocess.run(
-        [str(claude_dir / "bin" / "grip-backup"), str(settings_file), "--label", "settings-reconcile"],
-        capture_output=True, text=True, timeout=30)
+        [sys.executable, str(claude_dir / "bin" / "grip-backup"), str(settings_file), "--label", "settings-reconcile"],
+        capture_output=True, encoding="utf-8", errors="replace", timeout=30)
     if backup.returncode != 0:
         print(f"grip-settings-reconcile: refusing to write without a backup "
               f"({backup.stderr.strip()})", file=sys.stderr)
@@ -209,7 +194,7 @@ def _run_after_pull(claude_dir: Path, settings_file: Path, old_head: str, snapsh
     try:
         base = json.loads(_git(claude_dir, "show", f"{old_head}:settings.json"))
         theirs = _tracked_settings(claude_dir)
-        ours = json.loads(snapshot.read_text())
+        ours = json.loads(snapshot.read_bytes())
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"grip-settings-reconcile --after-pull: {exc}", file=sys.stderr)
         return 1
@@ -224,7 +209,9 @@ def _run_after_pull(claude_dir: Path, settings_file: Path, old_head: str, snapsh
         return 1
     if not _backup_or_refuse(claude_dir, settings_file):
         return 1
-    _atomic_write(settings_file, snapshot.read_bytes())  # restore "ours" before the race-safe compose+write
+    # Restore "ours" before the race-safe compose+write. Atomic too, so that a crash here never
+    # leaves the file with neither its prior content nor the new one (finding F13 on PR #8719).
+    atomic_write(settings_file, snapshot.read_bytes())
     sm.write_settings_three_way(settings_file, base, theirs, overrides, claude_dir=claude_dir)
     print("grip-settings-reconcile --after-pull: reconciled")
     _print_diff(_diff_by_class(ours, merged))
@@ -293,4 +280,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except PermissionError as exc:
+        sys.exit(f"grip-settings-reconcile: could not write settings.json, another program may have it open ({exc})")

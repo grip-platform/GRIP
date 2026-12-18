@@ -2,7 +2,6 @@
 name: send-to-phone
 description: Universal phone delivery command. Routes any content to the operator's personal device via the best available transport (WhatsApp → Slack DM → iMessage cascade). Wraps /send-whatsapp as the primary path. V>>'s details pre-configured. Guaranteed delivery via converge loop.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-02
 triggers:

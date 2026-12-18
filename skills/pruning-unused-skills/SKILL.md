@@ -2,7 +2,6 @@
 name: pruning-unused-skills
 description: Detects and prunes auto-generated skills with zero usage, preventing skill bloat from unchecked RSI generation. Use when running RSI cycles or when skill count exceeds useful threshold.
 status: Active
-effort: medium
 auto_generated: true
 generation_date: 2026-02-08T23:46:40Z
 source_pattern: meta-unused_skills

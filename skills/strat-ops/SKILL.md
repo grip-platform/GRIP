@@ -2,7 +2,6 @@
 name: strat-ops
 description: Strategy operations mode - detects strategic context and routes to appropriate strategy skill/mode. Covers gap analysis, red-teaming, pre-mortems, and decision locking.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /strat-ops

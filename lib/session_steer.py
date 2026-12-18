@@ -11,6 +11,7 @@ Part of GRIP session steering skill (Gen 470).
 import json
 from pathlib import Path
 
+from file_lock import LockTimeoutError, locked_read_modify_write
 from improvement_queue import ImprovementQueue
 from path_encoding import encode_project_path
 from steering_inbox import inbox_collect, inbox_send
@@ -44,13 +45,10 @@ def steer_enhance(desc: str, queue: ImprovementQueue = None) -> str:
     return f"Queued enhancement [{item['id']}]: {desc}"
 
 
-def steer_todo(desc: str, memory_file: Path = None) -> str:
-    """Append a TODO item to MEMORY.md ## TODOs section."""
-    path = memory_file or MEMORY_FILE
-    if not path.exists():
-        return f"Error: {path} not found"
-
-    content = path.read_text()
+def _insert_todo(content: str, desc: str) -> str:
+    """``content`` with a new TODO item inserted into its "## TODOs"
+    section (created if absent). Pure, so it is testable without a lock,
+    a disk, or MEMORY.md."""
     todo_line = f"- [ ] {desc}\n"
 
     if "## TODOs" in content:
@@ -68,16 +66,31 @@ def steer_todo(desc: str, memory_file: Path = None) -> str:
                     insert_idx = i
                     break
         if insert_idx is None:
-            # TODOs is the last section — append at end
-            lines.append(todo_line.rstrip())
+            # TODOs is the last section — append at end, with the newline that ends
+            # it: without one, the next pointer a session appends joins this line.
+            lines.append(todo_line)
         else:
             lines.insert(insert_idx, todo_line.rstrip())
-        content = "\n".join(lines)
-    else:
-        # Create new TODOs section before the end
-        content = content.rstrip() + "\n\n## TODOs\n\n" + todo_line
+        return "\n".join(lines)
+    # Create new TODOs section before the end
+    return content.rstrip() + "\n\n## TODOs\n\n" + todo_line
 
-    path.write_text(content)
+
+def steer_todo(desc: str, memory_file: Path = None) -> str:
+    """Append a TODO item to MEMORY.md ## TODOs section.
+
+    Reads and writes under the lock every MEMORY.md writer shares, so a pointer
+    another GRIP writer adds in between is never discarded. Returns a line that
+    starts with "Error:" when the item was not added.
+    """
+    path = memory_file or MEMORY_FILE
+    if not path.exists():
+        return f"Error: {path} not found"
+
+    try:
+        locked_read_modify_write(path, lambda current: _insert_todo(current, desc))
+    except (OSError, LockTimeoutError) as exc:
+        return f"Error: TODO not added: {exc}"
     return f"Added TODO: {desc}"
 
 

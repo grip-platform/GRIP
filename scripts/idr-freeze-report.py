@@ -29,14 +29,14 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from lib.claude_dir import get_claude_dir  # noqa: E402
+from lib.claude_dir import get_claude_dir, install_dir  # noqa: E402
 from lib.idr_freeze import freeze_commitment, freeze_ledger  # noqa: E402
 
 EXIT_OK, EXIT_UNREADABLE, EXIT_INCOMPLETE = 0, 1, 3
 
 
 def default_ledgers() -> list[Path]:
-    base = get_claude_dir() / "state" / "precog"
+    base = install_dir(get_claude_dir()) / "state" / "precog"
     return [base / "idr.jsonl", base / "context.jsonl"]
 
 

@@ -3,6 +3,7 @@ name: image-optim
 description: Lossless image optimisation using ImageOptim on macOS
 model: haiku
 effort: low
+effort_reason: "Hands files to one app and reports their sizes."
 tools: [Read, Bash, Glob]
 skills: [image-optim, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["/image-optim", "optimize images", "ImageOptim"]

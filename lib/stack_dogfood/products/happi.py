@@ -1,6 +1,6 @@
 """HAPPI product adapter.
 
-HAPPI is a protocol with a runtime (``~/.hal/HAPPI.md install`` puts ``happi`` on
+HAPPI is a protocol with a runtime (``~/.hal/happi.md install`` puts ``happi`` on
 PATH). "Installed in every harness" means every harness can shell out to that
 runtime, so the install surface is a single PATH cell rather than a per-harness
 MCP registration. The health checks round-trip a real version envelope and
@@ -17,7 +17,7 @@ from ..model import Check
 from ..run import run
 
 NAME = "happi"
-_INSTALL_NOTE = "run: bash ~/.hal/HAPPI.md install"
+_INSTALL_NOTE = "run: bash ~/.hal/happi.md install"
 
 
 def _hal_home() -> Path:
@@ -39,7 +39,7 @@ def _version_check() -> Check:
 
 
 def _runtime_check() -> Check:
-    runtime = _hal_home() / "HAPPI.md"
+    runtime = _hal_home() / "happi.md"
     return Check(f"{NAME}::hal-runtime", runtime.exists(), str(runtime))
 
 

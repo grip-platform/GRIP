@@ -7,8 +7,10 @@ Writes:
    will later route into the KONO substrate
 
 Safety invariants:
-- ``fcntl.flock`` held during MEMORY.md update (prevents concurrent-session
-  interleave from two Claude processes appending simultaneously)
+- Both appends go through ``file_lock.locked_append``, which holds the sidecar
+  lock that every rewriter of the file holds (``locked_read_modify_write``). An
+  append and a rewrite therefore wait for each other, and a rewrite cannot
+  discard a line that landed while it was computing its own.
 - Atomic file creation via ``tempfile`` + ``os.replace`` (rename is atomic on
   POSIX, so the file either exists fully or not at all)
 - Idempotent: if the target .md already exists, skip (dedup is the caller's
@@ -27,16 +29,20 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from lib.insight_value_scorer import ScoredInsight
-try:
-    from _compat import fcntl  # POSIX fcntl, or the LockFileEx lock on Windows
-except ImportError:  # imported/run as lib.X, so lib/ is not itself on sys.path
-    from lib._compat import fcntl
+
+# file_lock.py imports its own neighbour by its bare name, so lib/ has to be on the
+# path also when this module is imported as lib.auto_memory_writer.
+_LIB = Path(__file__).resolve().parent
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+from file_lock import LockTimeoutError, locked_append  # noqa: E402
 
 # The harness warns at ~200 chars per index line and silently truncates the
 # whole index past its load budget, so the cap is the load-bearing constant.
@@ -49,23 +55,20 @@ logger = logging.getLogger(__name__)
 # (24.4 * 1024 = 24_986). This writer appends a pointer line per captured
 # insight, so it is the per-session growth surface for the index.
 #
-# It is NOT the only writer of the index. Re-checked 2026-09-19 by finding the
-# real write sites rather than trusting the line numbers previously recorded here,
-# which had all drifted:
-#   lib/broly/ltm.py            NO LONGER an index writer. It appends "### key"
-#                               blocks to its own _ltm_store and MIGRATED the
-#                               legacy ones OUT of MEMORY.md. Listing it here was
-#                               stale.
-#   lib/remember.py             appends a pointer (operator-invoked) — NOW CAPPED
-#                               at 200 chars, same shape as format_index_entry.
-#   lib/session_steer.py        rewrites a "## TODOs" section (operator-invoked);
+# It is NOT the only writer of the index. Checked again on 2026-12-04. Each of
+# these holds the same sidecar lock as this module's append:
+#   lib/unified_memory_brief.py rewrites the brief at session start and /save, and
+#                               keeps the index under its line and character
+#                               limits: the pointers it has no room for move to an
+#                               archive file (lib/memory_index_archive.py).
+#   lib/remember.py             adds a pointer (operator-invoked), capped at 200
+#                               chars, same shape as format_index_entry.
+#   lib/session_steer.py        adds to a "## TODOs" section (operator-invoked);
 #                               uncapped, but human-paced and bounded in practice.
-#   lib/unified_memory_brief.py rewrites the brief, capped by LINE count — the
-#                               WRONG dimension for this failure.
-# unified_memory_brief's line cap is the WRONG dimension for this failure: the
-# comment in lib/grip_doctor.py:218 records a 195-line / 46k-char index being
-# truncated, i.e. under any line limit and far over the character budget.
-# Extending the signal to those writers is deliberately left out of scope here.
+#   lib/forget.py               removes pointer line(s) (operator-invoked).
+#   lib/todo_resolver.py        marks TODO rows DONE against merged PRs.
+# lib/broly/ltm.py is not one of them. It appends to its own store and reads the
+# index only for entries an older version left there.
 #
 # Keep this number in sync with ``_HARNESS_INDEX_CHAR_BUDGET`` in
 # lib/grip_doctor.py:224 and ``HARNESS_CHAR_BUDGET`` in lib/memory-guard.sh:75.
@@ -187,20 +190,11 @@ def format_index_entry(md_filename: str, hook: str, cap: int = INDEX_ENTRY_CAP) 
 def _append_memory_md_entry(
     memory_md: Path, md_filename: str, hook: str
 ) -> bool:
-    """Append a one-line pointer to MEMORY.md under an advisory lock."""
-    entry = format_index_entry(md_filename, hook)
+    """Append a one-line pointer to MEMORY.md under the lock its rewriters hold."""
     try:
-        memory_md.parent.mkdir(parents=True, exist_ok=True)
-        with open(memory_md, "a+", encoding="utf-8") as fp:
-            try:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
-                fp.write(entry)
-                fp.flush()
-                os.fsync(fp.fileno())
-            finally:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        locked_append(memory_md, format_index_entry(md_filename, hook), timeout=10)
         return True
-    except OSError as exc:
+    except (OSError, LockTimeoutError) as exc:
         logger.error("auto_memory_writer: MEMORY.md append failed: %s", exc)
         return False
 
@@ -251,7 +245,12 @@ def _check_index_budget(memory_md: Path) -> bool:
 def _append_insights_jsonl(
     insights_jsonl: Path, scored: ScoredInsight, md_path: Path
 ) -> bool:
-    """Append a JSONL record so ``kono_auto_capture.py`` can route to KONO."""
+    """Append a JSONL record so ``kono_auto_capture.py`` can route to KONO.
+
+    ``locked_append`` holds the sidecar lock ``lib/insights_learner.py`` holds while
+    it checks this file for duplicates and adds to it. The lock on the data file
+    that stood here never made the two wait for each other.
+    """
     record = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "source": "auto_memory_writer",
@@ -265,17 +264,9 @@ def _append_insights_jsonl(
         "tags": ["auto-captured", "insight-block", scored.memory_type],
     }
     try:
-        insights_jsonl.parent.mkdir(parents=True, exist_ok=True)
-        with open(insights_jsonl, "a", encoding="utf-8") as fp:
-            try:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
-                fp.write(json.dumps(record) + "\n")
-                fp.flush()
-                os.fsync(fp.fileno())
-            finally:
-                fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        locked_append(insights_jsonl, json.dumps(record), timeout=10)
         return True
-    except OSError as exc:
+    except (OSError, LockTimeoutError) as exc:
         logger.error("auto_memory_writer: insights.jsonl append failed: %s", exc)
         return False
 

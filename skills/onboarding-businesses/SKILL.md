@@ -2,7 +2,6 @@
 name: onboarding-businesses
 description: TUI wizard for voice assistant configuration using articulate-first pattern. Use when user invokes /onboard-business or wants to set up a new business voice assistant.
 status: Active
-effort: high
 version: 2.0.0
 triggers:
   - /onboard-business

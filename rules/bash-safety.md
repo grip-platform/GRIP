@@ -43,6 +43,7 @@ GRIP-specific TOML filters active: `~/.claude/.rtk/filters.toml` (9 custom filte
 |-----|----------------|--------|
 | `git <any>` | `rtk git <any>` | -59–80% |
 | `git log` with no `-n` | `git log -n 10000 ...` (any explicit `-n` above the expected count) -- `rtk git log` stops at 50 commits when no `-n` is given and says nothing (GRIP#9179; on rtk 0.42.4 a week of 208 commits printed 50). An explicit `-n` is kept byte for byte (214 lines both ways on 2026-11-25) and works without rtk; `rtk proxy git log` works too, but only where rtk is installed | n/a |
+| `git diff > file` (a patch to apply later) | `rtk proxy git diff > file` -- the hook rewrites `git diff` into `rtk git diff`, whose compact summary is not a patch. `git apply` then refuses the file with "No valid patches in input", so a save, reset and apply round trip loses the change (measured on rtk 0.38.0, 2026-12-02) | n/a |
 | `gh <any>` | `rtk gh <any>` -- except `gh pr create` / `gh pr edit` bodies, which must come from a file path, never `--body-file -` (stdin is lost; see the RTK footgun below) | -80% |
 | `ls -la` / `ls` | `rtk ls -la` | -70% |
 | `rg <any>` | `rg <any>` (passthrough — preserves ripgrep flags) | n/a |

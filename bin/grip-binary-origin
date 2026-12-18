@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Use GRIP's interpreter and disable bytecode writes for this read-only inspection.
+set -euo pipefail
+CLAUDE_DIR="${CLAUDE_DIR:-$HOME/.claude}"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/../scripts/lib/venv-utils.sh"
+# The venv is required (lib.binary_origin needs no third-party deps today, but
+# resolve_venv_python falls back to a system python otherwise, and this tool
+# must stay on GRIP's own interpreter per rules/never-system-python-for-grip.md).
+PY="$(resolve_venv_python "$CLAUDE_DIR/venv" || true)"
+if [[ "$PY" != "$CLAUDE_DIR/venv/"* ]]; then
+    echo "[grip-binary-origin] no GRIP venv Python at $CLAUDE_DIR/venv (looked for Scripts/python.exe, bin/python3, bin/python)" >&2
+    exit 1
+fi
+exec "$PY" -B "$script_dir/../lib/binary_origin.py" "$@"

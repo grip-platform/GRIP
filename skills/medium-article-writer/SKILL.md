@@ -2,7 +2,6 @@
 name: medium-article-writer
 description: Automatically generate Medium-style technical articles from projects, achievements, or workflows with consistent authentic voice and structure. Use when user invokes /write-medium-article.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /write-medium-article

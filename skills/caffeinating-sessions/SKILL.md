@@ -2,7 +2,6 @@
 name: caffeinating-sessions
 description: Prevents macOS sleep during long RSI loops and autonomous sessions. Use when starting RSI sprints, pair-mode marathons, or when user invokes /caffeinate.
 status: Active
-effort: low
 version: 1.1.2
 created: 2026-03-09
 generation: 469

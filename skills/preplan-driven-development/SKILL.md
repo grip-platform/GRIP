@@ -5,7 +5,6 @@ description: >
   before execution: Goal -> Current State -> Gap Analysis -> Steps -> Checklist.
   Extracted from A>> (Andre)'s google-vibe-os workflow.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - /preplan

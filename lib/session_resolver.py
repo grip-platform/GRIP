@@ -127,14 +127,14 @@ class SessionResolver:
         if index is None:
             return self._find_latest_session_file()
 
-        instances = index.get('instances', [])
+        from next_step_block import select_latest_instance
 
-        # Find most recent with message_count > 0
-        for inst in reversed(instances):
-            if inst.get('message_count', 0) > 0:
-                return self._load_match_from_index(inst)
-
-        return None
+        # The newest entry with messages by serialized_at, not the last one with
+        # messages: a retried or concurrent save can append out of order (GRIP#10181).
+        with_messages = [inst for inst in index.get('instances', [])
+                         if isinstance(inst, dict) and inst.get('message_count', 0) > 0]
+        newest = select_latest_instance(with_messages)
+        return self._load_match_from_index(newest) if newest else None
 
     def find_by_instance_id(self, instance_id: str) -> Optional[SessionMatch]:
         """Find by instance ID (partial or full UUID)."""
@@ -229,7 +229,12 @@ class SessionResolver:
         if index is None:
             return matches
 
-        for inst in reversed(index.get('instances', [])[:limit]):
+        # Newest first by serialized_at, ties in index order, as select_latest_instance
+        # breaks them (GRIP#10181). The old slice [:limit] took the OLDEST entries,
+        # so `grip list 10` showed the first ten sessions ever saved.
+        entries = [inst for inst in index.get('instances', []) if isinstance(inst, dict)]
+        newest_first = sorted(entries, key=lambda inst: inst.get('serialized_at', ''), reverse=True)
+        for inst in newest_first[:limit]:
             if inst.get('message_count', 0) > 0:
                 match = self._load_match_from_index(inst)
                 if match:

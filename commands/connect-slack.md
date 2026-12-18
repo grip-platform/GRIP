@@ -57,14 +57,11 @@ Create a Slack App:
 
 Then proceed to Step 4.
 
-### Step 4: Collect Credentials
+### Step 4: Ask for the Team ID
 
-Use AskUserQuestion to collect:
+Use AskUserQuestion to ask for SLACK_TEAM_ID (the T... workspace ID).
 
-1. SLACK_BOT_TOKEN (the xoxb-... token)
-2. SLACK_TEAM_ID (the T... workspace ID)
-
-**IMPORTANT**: These are secrets. Do not echo them back in plain text. Mask in output.
+**IMPORTANT**: Never ask for the bot token. Anything typed in the chat stays in the session's history. The command in Step 6 asks for it in the user's own terminal.
 
 ### Step 5: Channel Restriction
 
@@ -79,30 +76,28 @@ Use AskUserQuestion:
 
 ### Step 6: Install
 
-Run the appropriate command:
+Give the user the command to run in their own terminal, outside Claude Code, with their Team ID filled in. It asks for the bot token and shows nothing as they type. Do not run it yourself: it refuses to run inside a session.
 
 **Without channel restriction:**
 
 ```bash
-claude mcp add --scope user --transport stdio \
-  -e SLACK_BOT_TOKEN=xoxb-... \
-  -e SLACK_TEAM_ID=T... \
-  slack -- npx -y @modelcontextprotocol/server-slack
+~/.claude/bin/grip-mcp-add slack --secret SLACK_BOT_TOKEN \
+  --env SLACK_TEAM_ID=T01234ABCDE \
+  -- npx -y @modelcontextprotocol/server-slack
 ```
 
 **With channel restriction:**
 
 ```bash
-claude mcp add --scope user --transport stdio \
-  -e SLACK_BOT_TOKEN=xoxb-... \
-  -e SLACK_TEAM_ID=T... \
-  -e SLACK_CHANNEL_IDS=C123,C456 \
-  slack -- npx -y @modelcontextprotocol/server-slack
+~/.claude/bin/grip-mcp-add slack --secret SLACK_BOT_TOKEN \
+  --env SLACK_TEAM_ID=T01234ABCDE \
+  --env SLACK_CHANNEL_IDS=C0EXAMPLE01,C56789FGHIJ \
+  -- npx -y @modelcontextprotocol/server-slack
 ```
 
 ### Step 7: Verify and Inform
 
-1. Run `claude mcp list` to confirm `slack` appears
+1. When the user says the command ran, run `claude mcp list` to confirm `slack` appears
 2. Inform user: **"Restart Claude Code for the Slack MCP server to take effect."**
 3. After restart, available Slack tools:
    - `slack_list_channels` - List channels
@@ -132,5 +127,4 @@ Then restart Claude Code.
 ## See Also
 
 - `~/.claude/docs/SLACK-INTEGRATION.md` - Full setup guide
-- `~/.claude/mcp-registry.json` - MCP server registry
 - `/install-mcp` - General MCP server installation

@@ -2,13 +2,13 @@
 # grip-ultrathink -- /ultrathink's three-seat deliberation from the command line.
 #
 # Thin wrapper: lib/ultrathink_trio.py does the work, and skills/ultrathink/SKILL.md
-# is the procedure. Three frontier seats from three vendors (Fable 5.1, GPT-6
-# Astra, DeepSeek v4 Pro) answer in parallel, then debate and falsify each other.
+# is the procedure. Three frontier seats from three vendors (Fable 5.2, GPT-6
+# Astra, Gemini 4 Carbon) answer in parallel, then debate and falsify each other.
 # It prints the synthesis brief for the main thread, then a footer naming the rung
 # that answered per seat, latency, degraded seats, the record path and the IDR leaf.
 #
 # Usage:
-#   grip-ultrathink [--json] [--seats fable,astra,deepseek] [--rounds 1|2]
+#   grip-ultrathink [--json] [--seats fable,astra,carbon] [--rounds 1|2]
 #                   [--allow-same-vendor] [--single-seat-ok]
 #                   [--session-fable] [--fable-position-file FILE]
 #                   [--context-file FILE] <question...>

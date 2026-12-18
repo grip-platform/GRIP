@@ -23,6 +23,7 @@ balanced) or ``propose`` (escalate-everything fallback).
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -41,6 +42,8 @@ MODE = os.environ.get("GRIP_PROACTIVE_TICK_MODE", "act").strip().lower()  # act 
 GOAL_FILE = CLAUDE_DIR / "state" / "proactive-tick-goal.md"  # optional override
 STAMP_FILE = CLAUDE_DIR / "state" / "proactive-tick-last.txt"
 LOG_FILE = CLAUDE_DIR / "logs" / "proactive-tick.jsonl"
+FAILURE_FILE = CLAUDE_DIR / "state" / "proactive-tick-failure.json"  # the failure last told to the operator
+FAILURE_REMIND_SEC = 86400  # while the same failure repeats, say it again at most once a day
 # The operator's own WhatsApp, the ONLY recipient -- never an external party. From
 # GRIP_PROACTIVE_TICK_RECIPIENT, else the private file; None means nothing is sent.
 OPERATOR_JID = operator_jid("GRIP_PROACTIVE_TICK_RECIPIENT")
@@ -138,6 +141,38 @@ def build_advance_prompt(goal: str) -> str:
     return _ADVANCE_PROMPT.format(goal=goal[:4000])
 
 
+def _read_failure() -> dict:
+    try:
+        told = json.loads(FAILURE_FILE.read_text(encoding="utf-8"))
+        return told if isinstance(told, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _report_failure(detail: str, reason: str, notify_fn, now: float) -> dict:
+    """Tell the operator that the step did not run, so a dead tick is never silent.
+
+    Between 2026-08-27 and 2026-12-11 every tick failed, 199 in a row, and each was
+    logged as ``empty-step`` with nothing sent. A new failure is told at once; the
+    same one repeats at most once a day. A send that fails is tried again next tick.
+    """
+    result = {"ticked": False, "reason": reason, "failure": detail}
+    told = _read_failure()
+    if told.get("detail") == detail and now - told.get("told_at", 0) < FAILURE_REMIND_SEC:
+        return {**result, "notify_ok": None}
+    fix = "\n\nTo fix it, run `claude auth login` on this machine." if "authenticate" in detail.lower() else ""
+    try:
+        res = notify_fn("◈ GRIP here -- the scheduled tick could not run its step, so nothing was done:\n\n"
+                        + detail + fix)
+        ok = bool(res and res.get("ok"))
+        if ok:
+            FAILURE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            FAILURE_FILE.write_text(json.dumps({"detail": detail, "told_at": now}), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 -- fail-soft, and the log still carries the failure
+        return {**result, "notify_ok": False, "notify_error": type(exc).__name__}
+    return {**result, "notify_ok": ok}
+
+
 def run_tick(*, advance_fn, notify_fn, now: float | None = None) -> dict:
     """One tick: ADVANCE the goal one bounded step (advance_fn) → REPORT to the
     operator (notify_fn). advance_fn returns {'did':str,'escalate':str}.
@@ -155,10 +190,14 @@ def run_tick(*, advance_fn, notify_fn, now: float | None = None) -> dict:
     try:
         out = advance_fn(goal) or {}
     except Exception as exc:  # noqa: BLE001 — fail-soft
-        return {"ticked": False, "reason": f"advance-error:{type(exc).__name__}"}
+        name = type(exc).__name__
+        return _report_failure(f"{name}: {exc}"[:300], f"advance-error:{name}", notify_fn, now)
     did = (out.get("did") or "").strip()
     esc = (out.get("escalate") or "").strip()
     if not did and not esc:
+        failure = (out.get("failure") or "").strip()
+        if failure:
+            return _report_failure(failure, "step-failed", notify_fn, now)
         return {"ticked": False, "reason": "empty-step"}
     body = ("◈ GRIP here — proactive tick (I acted on the safe parts; the rest I'm "
             "leaving to you):\n\n*DID:* " + (did or "(nothing safe to act on this tick)")
@@ -170,6 +209,7 @@ def run_tick(*, advance_fn, notify_fn, now: float | None = None) -> dict:
     try:
         STAMP_FILE.parent.mkdir(parents=True, exist_ok=True)
         STAMP_FILE.write_text(str(now))
+        FAILURE_FILE.unlink(missing_ok=True)  # a step ran, so the next failure is news again
     except OSError:
         pass
     return {"ticked": True, "did_chars": len(did), "escalate_chars": len(esc),
@@ -190,6 +230,15 @@ def _parse_did_escalate(text: str) -> dict:
         elif cur is not None:
             cur.append(line)
     return {"did": "\n".join(did).strip(), "escalate": "\n".join(esc).strip()}
+
+
+def _step_outcome(proc) -> dict:
+    """The executor's report, or the reason there is none (its last line and exit code)."""
+    out = _parse_did_escalate(proc.stdout or "")
+    if not out["did"] and not out["escalate"]:
+        lines = [ln.strip() for ln in f"{proc.stderr or ''}\n{proc.stdout or ''}".splitlines() if ln.strip()]
+        out["failure"] = f"{(lines[-1] if lines else 'no output')[:300]} (exit code {proc.returncode})"
+    return out
 
 
 def _default_advance(goal: str) -> dict:
@@ -229,7 +278,7 @@ def _default_advance(goal: str) -> dict:
     try:
         proc = subprocess.run(argv, cwd=str(CLAUDE_DIR), capture_output=True,
                               text=True, timeout=STEP_TIMEOUT_SEC)
-        return _parse_did_escalate(proc.stdout or "")
+        return _step_outcome(proc)
     except subprocess.TimeoutExpired:
         return {"did": "", "escalate": "(executor timed out — no action taken this tick)"}
 
@@ -246,7 +295,6 @@ def _default_notify(text: str) -> dict:
 def main() -> int:
     result = run_tick(advance_fn=_default_advance, notify_fn=_default_notify)
     try:
-        import json
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(LOG_FILE, "a") as f:
             f.write(json.dumps({"ts": time.time(), "mode": MODE, **result}) + "\n")

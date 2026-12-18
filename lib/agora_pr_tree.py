@@ -39,6 +39,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -433,6 +434,91 @@ def _skipped_files(clone: Path, sha: str, files: int, pr: int) -> Optional[int]:
     return tree_total - files
 
 
+def _ancestor_dirs(path: str) -> list[str]:
+    """Every ancestor directory of ``path``, root excluded, each with a
+    trailing slash: for ``a/b/c.py``, ``["a/b/", "a/"]``; for a top-level
+    ``x.py``, ``[]``. The trailing slash is deliberate and load-bearing --
+    confirmed empirically that ``git check-attr`` on the bare string ``a``
+    does NOT match a trailing-slash pattern (``a/ export-ignore``), while
+    the SAME query with a trailing slash (``a/``) matches both that form
+    and the bare-name form (``a export-ignore``), and still correctly
+    reports unspecified against a glob pattern (``a/* export-ignore``) that
+    should not apply to the directory itself.
+    """
+    parts = path.split("/")[:-1]
+    return [f"{'/'.join(parts[:i])}/" for i in range(len(parts), 0, -1)]
+
+
+def export_ignored_paths(git_dir: Path, sha: str, paths: list[str]) -> list[str]:
+    """Which of ``paths`` carry ``export-ignore`` in ``sha``'s OWN .gitattributes.
+
+    These are regular tracked files ``git archive`` leaves out of the exported
+    tree a review reads full-file context, the symbol check and the quote gate
+    from -- the same exclusion ``archive_file_count``/``_skipped_files`` above
+    already measure as a bare repo-wide COUNT, named here by PATH instead and
+    scoped to the PR's own changed files. A changed export-ignored file still
+    shows as an ordinary text diff, but no concern quoting one of its lines
+    can ever be verified against the exported tree, so it can never block
+    (GRIP#10214).
+
+    A bare directory name or ``dir/`` pattern (``private export-ignore``)
+    prunes the WHOLE subtree from ``git archive``, but ``git check-attr`` on
+    a child path directly reports it as unspecified -- confirmed empirically
+    (Codex review on GRIP#10240, PRRT_kwDOQxAegc6-RI79): the pattern ``private``
+    matches the literal string ``private``, never the string ``private/a.py``,
+    so the per-file lookup never even considers it. Every ancestor directory
+    of each path is queried too, and an ancestor saying ``set`` is decisive
+    REGARDLESS of what the file's own attributes say: once ``git archive``
+    prunes a directory it never descends into it, so a file's own
+    ``-export-ignore`` override inside a pruned directory is never reached
+    either (also confirmed empirically -- the real archive excludes it despite
+    the override). A glob pattern (``private/*``, ``private/**``) already
+    matches the child path directly and needs no ancestor lookup.
+
+    Best-effort, never raises: on a git too old to read attributes from a
+    commit, or when ``sha`` is not already present in ``git_dir`` (no fetch is
+    attempted here -- that is ``export_tree``'s job, and this function must
+    stay safe to call on a SHA nothing has fetched yet), returns ``[]``. An
+    absent notice costs far less than this informational check ever stopping
+    a review that would otherwise have run fine; the quote gate itself
+    already refuses to verify a quote for a file that is not on disk,
+    regardless of whether this notice fires.
+    """
+    if not paths or not sha or not _can_read_commit_attrs(git_dir):
+        return []
+    unique_paths = sorted(set(paths))
+    query = sorted(set(unique_paths) | {a for p in unique_paths for a in _ancestor_dirs(p)})
+    try:
+        values = _check_attr(git_dir, sha, query, "export-ignore")
+    except RuntimeError:
+        return []
+    return sorted(
+        p for p in unique_paths
+        if values.get(p) == "set" or any(values.get(a) == "set" for a in _ancestor_dirs(p))
+    )
+
+
+# A failed export is tried this many times, a pause apart, before the review falls
+# back to the working folder. The failure seen live was a single `gh pr view` call
+# during a network fault (GRIP#10205), and a fallback sitting now ratifies nothing,
+# so a passing fault should not cost the review the PR's own files.
+_EXPORT_TRIES = 3
+_EXPORT_PAUSE_S = 3.0
+
+
+def _export_with_retries(pr: int, repo: str, clone: Path) -> tuple[Path, str, int]:
+    """``export_pr``, tried up to ``_EXPORT_TRIES`` times; the last failure is raised."""
+    for attempt in range(1, _EXPORT_TRIES):
+        try:
+            return export_pr(pr, repo, clone)
+        except Exception as exc:  # noqa: BLE001 -- tried again; the last try raises to the caller
+            logger.warning(
+                "AGORA: export try %d of %d for PR #%s failed (%s: %s); trying again in %.0fs.",
+                attempt, _EXPORT_TRIES, pr, type(exc).__name__, exc, _EXPORT_PAUSE_S)
+            time.sleep(_EXPORT_PAUSE_S)
+    return export_pr(pr, repo, clone)  # the last try sits outside the loop, so its failure reaches the caller
+
+
 def _export_for_review(pr: int, repo: str) -> tuple[Optional[Path], Optional[str], int]:
     """The PR's commit exported for one review, or ``(None, reason, 0)`` to read
     the current folder instead. The log keeps the full detail, including any
@@ -452,13 +538,14 @@ def _export_for_review(pr: int, repo: str) -> tuple[Optional[Path], Optional[str
             reason, Path.cwd(), pr)
         return None, _public_reason(reason), 0
     try:
-        dest, sha, files = export_pr(pr, repo, clone)
+        dest, sha, files = _export_with_retries(pr, repo, clone)
     except Exception as exc:  # noqa: BLE001 -- a review with weaker context still beats none
         logger.warning(
-            "AGORA: could not export PR #%s of %s from %s (%s: %s), so the review reads the "
-            "current folder (%s) instead; its file context and quote checks may not match the PR.",
-            pr, repo, clone, type(exc).__name__, exc, Path.cwd())
-        reason = f"could not export PR #{pr} of {repo} ({type(exc).__name__}: {exc})"
+            "AGORA: could not export PR #%s of %s from %s after %d tries (%s: %s), so the review "
+            "reads the current folder (%s) instead; its file context and quote checks may not "
+            "match the PR.",
+            pr, repo, clone, _EXPORT_TRIES, type(exc).__name__, exc, Path.cwd())
+        reason = f"could not export PR #{pr} of {repo} after {_EXPORT_TRIES} tries ({type(exc).__name__}: {exc})"
         return None, _public_reason(reason), 0
     logger.info("AGORA: reading PR #%s's own files: commit %s exported from %s into %s (%d files).",
                 pr, sha[:9], clone, dest, files)

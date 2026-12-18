@@ -48,7 +48,7 @@ def log(level: str, msg: str) -> None:
     try:
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         HOOK_LOG.parent.mkdir(parents=True, exist_ok=True)  # logs/ is untracked
-        with open(HOOK_LOG, "a") as f:
+        with open(HOOK_LOG, "a", encoding="utf-8") as f:
             f.write(f"{ts} [auto-pull][{level}] {msg}\n")
     except OSError:
         pass
@@ -59,12 +59,12 @@ def is_worktree() -> bool:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5, cwd=str(CLAUDE_DIR)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, cwd=str(CLAUDE_DIR)
         )
         common = result.stdout.strip()
         result2 = subprocess.run(
             ["git", "rev-parse", "--git-dir"],
-            capture_output=True, text=True, timeout=5, cwd=str(CLAUDE_DIR)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, cwd=str(CLAUDE_DIR)
         )
         gitdir = result2.stdout.strip()
         # In a worktree, git-dir != git-common-dir
@@ -78,7 +78,7 @@ def get_current_branch() -> str:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, timeout=5, cwd=str(CLAUDE_DIR)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, cwd=str(CLAUDE_DIR)
         )
         return result.stdout.strip()
     except (subprocess.TimeoutExpired, OSError):
@@ -106,7 +106,7 @@ def do_pull() -> tuple[bool, str]:
     try:
         result = subprocess.run(
             ["git", "pull", "--rebase", "origin", "main"],
-            capture_output=True, text=True, timeout=30, cwd=str(CLAUDE_DIR)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, cwd=str(CLAUDE_DIR)
         )
         output = (result.stdout + result.stderr).strip()
         if result.returncode == 0:

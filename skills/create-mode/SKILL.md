@@ -2,7 +2,6 @@
 name: create-mode
 description: Guides mode and skill creation with quality gates, wizard flows, and testing protocols. Use when /mode create is active and new modes or skills are being built.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /mode create

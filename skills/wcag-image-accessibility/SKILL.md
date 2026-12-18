@@ -2,7 +2,6 @@
 name: wcag-image-accessibility
 description: Audit and fix WCAG image accessibility compliance (alt text, contrast). Use when user mentions WCAG, image accessibility, or invokes /audit-image-accessibility.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /audit-image-accessibility

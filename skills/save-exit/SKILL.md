@@ -2,7 +2,6 @@
 name: save-exit
 description: Runs unified state persistence via the saving-state skill, then prints an actionable context-aware goodbye banner instructing the operator to run /compact or /exit manually. Use when wrapping up a mid-session work burst that does not warrant the full /closeout git+push+slack ceremony — for research pauses, operator handoffs, or pre-compact checkpoints.
 status: Active
-effort: low
 priority: Standard
 version: 0.1.0
 invocable: true

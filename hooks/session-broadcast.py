@@ -94,7 +94,7 @@ def _get_claude_code_pid() -> int:
         # ps -o ppid= -p <pid> returns the parent PID of the given process
         result = _sp.run(
             ["ps", "-o", "ppid=", "-p", str(shell_pid)],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
         )
         if result.returncode == 0 and result.stdout.strip():
             return int(result.stdout.strip())

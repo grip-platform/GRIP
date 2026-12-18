@@ -42,6 +42,11 @@ LIB_DIR = CLAUDE_DIR / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
+try:
+    from path_encoding import project_dir  # noqa: E402
+except ImportError:  # imported as lib.grip_closeout, with the repository root on the path
+    from lib.path_encoding import project_dir  # noqa: E402
+
 PROTECTED_BRANCHES = {"main", "master", "production", "release"}
 
 # Cross-platform venv resolution (follows _compat.py pattern)
@@ -517,13 +522,17 @@ def list_open_todos() -> dict:
     except (subprocess.TimeoutExpired, FileNotFoundError):
         pass
 
-    # Check MEMORY.md for tracked items
-    cwd = os.getcwd()
-    encoded = cwd.replace("/", "-").replace("\\", "-").replace(".", "-")
-    mem_path = CLAUDE_DIR / "projects" / encoded / "memory" / "MEMORY.md"
+    # Check MEMORY.md for tracked items. The index is in the folder that Claude
+    # Code names for the working folder's real path, and path_encoding holds
+    # that rule. A name made by hand from three characters kept the drive colon
+    # and a space, so on Windows no index was found and no open item was listed
+    # (GRIP#6821 part 20). The index holds UTF-8, whatever the platform's own
+    # encoding is. The twin of this step is in lib/closeout.py, and the tests
+    # of both are in tests/test_grip_closeout.py.
+    mem_path = project_dir(os.path.realpath(os.getcwd()), CLAUDE_DIR) / "memory" / "MEMORY.md"
     if mem_path.exists():
         try:
-            content = mem_path.read_text()
+            content = mem_path.read_text(encoding="utf-8", errors="replace")
             in_todo_section = False
             for line in content.splitlines():
                 if "## TODO" in line or "## Remaining" in line or "## Outstanding" in line:

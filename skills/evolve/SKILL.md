@@ -2,7 +2,6 @@
 name: evolve
 description: "Unified evolution dispatcher that routes EvolutionState between GRIP's learning engines. Closes 5 open feedback loops. Thin router, not monolith."
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-03-24
 triggers:

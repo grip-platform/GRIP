@@ -2,7 +2,6 @@
 name: osa
 description: Dispatch macOS automation scripts via the HAL osascript control layer. Tier-1 auto, tier-2 token-gated, tier-3 always confirms.
 status: Active
-effort: low
 version: 1.0.0
 triggers:
   - "/osa"

@@ -2,7 +2,6 @@
 name: github-secrets-setup
 description: Securely upload GitHub Actions secrets via gh CLI. Use when GitHub Actions workflow requires secrets or user invokes /setup-github-secrets. NEVER commits secrets.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /setup-github-secrets

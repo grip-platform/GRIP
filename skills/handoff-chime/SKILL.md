@@ -2,7 +2,6 @@
 name: handoff-chime
 description: Pure-stdlib WAV notification chime generator for GRIP and the claude-handoff OSS plugin. Two-tone bell (880 Hz + 1320 Hz, perfect fifth) with ADSR envelope, 16-bit PCM mono, 44.1 kHz, ~0.4 s. Bit-identical across runs (SHA-256 testable). Zero non-stdlib dependencies — uses only wave/struct/math/subprocess. Designed to be portable into the claude-handoff package in Wave 4 (priority + sounds).
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-04-11
 generation: 509

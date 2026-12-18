@@ -2,7 +2,8 @@
 name: doc-updater
 description: Automatically update project documentation by synthesising session history, git commits, and current state
 model: haiku
-effort: low
+effort: high
+effort_reason: "Changes documents that people rely on. Not tested yet."
 tools: [Read, Edit, Grep, Glob, Bash]
 skills: [auto-update-documentation, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["/update-docs", "after PR creation", "milestone completion"]

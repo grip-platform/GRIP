@@ -2,7 +2,6 @@
 name: e2e-test-generation
 description: Automated E2E test infrastructure setup with Playwright, Vitest, MSW, and GitHub Actions. Use when user mentions add E2E tests, setup testing, or invokes /generate-e2e-tests.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /generate-e2e-tests

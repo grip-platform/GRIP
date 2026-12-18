@@ -2,7 +2,6 @@
 name: slack-blocks
 description: Slack Block Kit styling patterns for beautiful, structured messages. Use for rich notifications, dashboards, status updates, and formatted reports.
 status: Subsumed (render substrate)
-effort: high
 version: 1.0.0
 triggers:
   - slack notification needed

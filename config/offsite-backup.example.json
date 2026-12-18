@@ -1,0 +1,29 @@
+{
+  "_comment": "Copy to config/offsite-backup.local.json (never committed) and put this computer's real values there. lib/offsite_backup.py reads it, and docs/offsite-backup.md explains each value. Every value below is an obvious fake.",
+  "repository": "sftp:backup@backup-host.example.com:/srv/backup/repository",
+  "password_file": "~/.config/grip-offsite-backup/restic-password",
+  "identity_file": "~/.ssh/id_ed25519_no_passphrase",
+  "recipients": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXA you@first-computer",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXB you@second-computer"
+  ],
+  "machine": "my-laptop",
+  "list_key": "~/.config/grip-offsite-backup/list-key",
+  "owner_key": "~/.config/grip-offsite-backup/owner-key",
+  "vault_status": "/var/lib/grip-offsite-vault/status.json",
+  "vault_signers": "/etc/grip-offsite-vault.signers",
+  "keep_days": 23,
+  "sets": {
+    "idea-lists": {
+      "paths": ["state/ultraideate", "logs/ultraideate-shortlists.jsonl", "logs/ultraideate-picks.jsonl"],
+      "optional_paths": ["~/grip-idea-lists-fallback"],
+      "every": "hour",
+      "watch": true
+    },
+    "important-folders": {
+      "paths": ["~/PARAMOUNT_BACKUPS"],
+      "every": "day",
+      "upload_limit_kib": 1280
+    }
+  }
+}

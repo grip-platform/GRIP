@@ -50,6 +50,13 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+# The sibling beside this file, also when only this file's path is known, as in settings_merge.py.
+# At the top and not where it is used: the merge replaces files of this very folder while this runs.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+from atomic_write import replace_with_new_tries  # noqa: E402
+
 # lib/settings_merge.py, loaded by its OWN path rather than a bare `import
 # settings_merge` (plan-v4 D1): a bare import resolves through sys.path, and
 # the test suite's conftest puts the SHARED tree's lib/ there, so a bare
@@ -487,7 +494,7 @@ def _replace(file: Path, data: bytes) -> None:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
         os.chmod(scratch, mode)
-        os.replace(scratch, file)
+        replace_with_new_tries(scratch, file)
     except BaseException:
         Path(scratch).unlink(missing_ok=True)
         raise

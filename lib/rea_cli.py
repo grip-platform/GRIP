@@ -37,6 +37,7 @@ _LIB = Path(__file__).resolve().parent
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 import grip_harness_picker as picker  # noqa: E402
+from _compat import run_text  # noqa: E402
 
 PACKAGE = "rea-agents"
 BINARY = "rea"
@@ -52,7 +53,10 @@ class ReaError(RuntimeError):
 
 
 def _default_runner(argv: list[str], timeout_s: float) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
+    """REA and npm are node programs, which write UTF-8, and ``run_text`` names
+    UTF-8 for the read. With no encoding named, Windows read a child's UTF-8
+    with the code page."""
+    return run_text(argv, capture_output=True, timeout=timeout_s)
 
 
 def rea_bin() -> str | None:
@@ -170,8 +174,12 @@ def tools(popen=subprocess.Popen, timeout_s: float = 60.0) -> list[dict]:
     inputSchema, annotations for every tool. ``popen`` is injectable so tests
     feed canned frames. ``timeout_s`` bounds the WHOLE exchange: a server that
     stays alive but never answers raises ``ReaError`` instead of hanging."""
+    # `rea mcp` is a node program, which writes UTF-8. Read with the code page
+    # of Windows, a closing quotation mark (U+201D) in a tool description ended
+    # the thread that reads, and the caller was told that the server had closed
+    # its stdout (measured 2026-12-10 with a stand-in server).
     proc = popen([BINARY, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                 stderr=subprocess.PIPE, text=True)
+                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     deadline = time.monotonic() + timeout_s
     try:
         lines = _line_reader(proc)

@@ -2,7 +2,6 @@
 name: coffee
 description: "Easter egg session diagnostic disguised as a coffee order. Reads DELIGHT v2 telemetry and git state to brew a personalised coffee. The coffee IS the session."
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-03-24
 triggers:

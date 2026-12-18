@@ -2,7 +2,6 @@
 name: launchd-automation
 description: Create self-reloading macOS launchd agents with automatic plist validation. Use when user needs scheduled tasks, cron jobs, or nightly automation on macOS.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /setup-launchd

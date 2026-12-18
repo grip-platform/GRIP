@@ -3,7 +3,6 @@ name: copilot-delegate
 description: Delegates cheap factual queries, explanations, command suggestions, and routine diff reviews to GitHub Copilot CLI (free GPT-4.1) instead of burning Premium Claude tokens. Use when prompt is "ask copilot", "delegate to gpt-4.1", "free tier review", "save Premium tokens", or when auto-mode router routes to copilot.
 status: Active
 version: 1.0.0
-effort: low
 triggers:
   - /copilot:ask
   - /copilot:explain

@@ -23,10 +23,15 @@ Usage:
 ``--tarball`` checks a local build before it is pushed: the README is read from
 the tarball, and the README's clone URL is pointed at a git repository made from
 the tarball. Exit codes: 0 green, 1 red, 2 the check could not run.
+
+Every report names the checker that wrote it by the git blob id of this file, so
+a red result can be re-run against the same checker: in a GRIP clone,
+``git log --find-object=<id>`` names the commit that holds that version.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -178,6 +183,7 @@ class Report:
     reasons: list = field(default_factory=list)
     verdict: str = "RED"
     failures: list = field(default_factory=list)
+    checker: str = ""
 
 
 # ── README parsing ──────────────────────────────────────────────────────────
@@ -515,8 +521,18 @@ def _judge_tests(report: Report, commands: list, tested: str) -> None:
         report.reasons.append(f"pytest: {report.tests.get('failed', 0)} failed, {report.tests.get('errors', 0)} errors")
 
 
+def checker_blob(path: "Path | None" = None) -> str:
+    """The git blob id of the checker file, computed from its bytes, so no git is
+    needed (the container job runs a bare copy in /tmp). Line endings count as LF,
+    the form git stores a text file in, so a Windows checkout with CRLF endings
+    reports the same id as a Linux one."""
+    data = Path(path or __file__).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
 def render(report: Report, all_files: bool = False) -> str:
     out = [f"stranger check: {report.target} ({report.origin}, where={report.where})"]
+    out += [f"  checker lib/stranger_check.py at blob {report.checker[:12]}"] if report.checker else []
     out += [f"  clone {name} at {sha}" for name, sha in sorted(report.heads.items())]
     for row in report.commands:
         state = "not run" if row["rc"] is None else ("ok" if row["rc"] == 0 else f"exit {row['rc']}")
@@ -692,7 +708,7 @@ def check(args: argparse.Namespace) -> Report:
     output, code = (run_vps if args.where == "vps" else run_here)(script, args.timeout)
     require_checker_output(output, code)
     origin = f"tarball {args.tarball}" if args.tarball else "github"
-    return judge(Report(target.name, args.where, origin), commands, output)
+    return judge(Report(target.name, args.where, origin, checker=checker_blob()), commands, output)
 
 
 def main(argv: "list | None" = None) -> int:

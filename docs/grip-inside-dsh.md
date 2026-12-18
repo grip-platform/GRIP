@@ -133,6 +133,12 @@ exactly as an interactive session does — see the next section.
 
 ### `GROVE_PROJECT_NAME: ''` — neutralising a third-party wrapper
 
+**Update, 2026-12-03.** The operator retired Subspace (GRIP#10312). On the Mac,
+`command -v claude` now resolves to `/opt/homebrew/bin/claude`, the real binary,
+so no wrapper sits in front of Claude Code there, and the override below has
+nothing left to neutralise. It stays harmless in DSH's provider rows. The rest of
+this section records the 2026-08-21 measurement.
+
 `command -v claude` on this machine resolves to `~/.subspace/bin/claude`,
 a 4.6 KB bash script ("Subspace wrapper v17"), not the real binary at
 `/opt/homebrew/bin/claude`. When `GROVE_PROJECT_NAME` and a workspace scope are
@@ -161,6 +167,8 @@ $ GROVE_PROJECT_NAME='' ~/.subspace/bin/claude --version
   — agent will launch without session-context
 2.1.233 (Claude Code)
 ```
+
+The transcript shows the home folder as `~`; the commands were run with its full path.
 
 This removes no GRIP safety control; it steers away from a foreign one.
 

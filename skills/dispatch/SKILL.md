@@ -51,8 +51,7 @@ already loaded — that is the whole point).
    explicit `effort` (Claude Code 2.1.292+ — `low | medium | high | xhigh |
    max`; `/ultrado`'s FAST/CAREFUL/VERIFY -> low/high/xhigh
    mapping in `skills/ultrado/SKILL.md` is the reference for picking one;
-   `CLAUDE_CODE_EFFORT_LEVEL`, which GRIP pins to `max`, overrides it until
-   cleared),
+   without one the agent runs at its own file's level, or at `high`),
    and a self-contained prompt (the agent has no session context — brief it
    like a colleague who just walked in). Then **yield** — do not poll;
    you are notified on completion.

@@ -2,7 +2,6 @@
 name: mode-switching
 description: Operating in mode mismatched to task type
 status: Active
-effort: medium
 auto_generated: true
 generation_date: 2026-02-14T21:30:34Z
 source_pattern: mode-mismatch

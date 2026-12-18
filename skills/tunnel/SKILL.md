@@ -2,7 +2,6 @@
 name: tunnel
 description: Expose localhost to a public URL via cloudflared (primary) or localtunnel (fallback) with auto-caffeinate. Use when the user wants to share a local server, demo a running app, or create a temporary public URL for localhost.
 status: Active
-effort: medium
 version: 2.0.0
 triggers:
   - "/tunnel"

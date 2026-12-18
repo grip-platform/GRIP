@@ -2,7 +2,6 @@
 name: session-state-persistence
 description: Auto-update session state in instance JSON next_up field on significant milestones. Enables seamless cross-session continuity. Triggers at 80% context gate and milestone completion.
 status: Active
-effort: medium
 version: 2.0.0
 triggers:
   - 80% context window usage

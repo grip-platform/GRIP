@@ -110,11 +110,11 @@ def _repo_fingerprint(cwd: str) -> str:
     try:
         head = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
         )
         status = subprocess.run(
             ["git", "-C", cwd, "status", "--porcelain"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
         )
         if head.returncode != 0 or status.returncode != 0:
             return f"no-probe-{_t.time_ns()}"

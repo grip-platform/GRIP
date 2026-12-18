@@ -2,7 +2,6 @@
 name: concise-communication
 description: Eliminates unnecessary preambles and postambles that waste tokens
 status: Active
-effort: low
 auto_generated: true
 generation_date: 2025-12-03T10:35:53Z
 source_pattern: unnecessary-preambles

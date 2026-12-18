@@ -2,7 +2,6 @@
 name: code-mode
 description: Routes software development through design principles and verification gates. Use when /mode code is active.
 status: Active
-effort: high
 version: 1.0.0
 triggers:
   - /mode code

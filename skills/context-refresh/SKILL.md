@@ -2,7 +2,6 @@
 name: context-refresh
 description: Systematically rebuild mental model of any repository when starting fresh sessions. Use when session starts, user says refresh context, or invokes /refresh-context. Eliminates cold start problem in <3500 tokens.
 status: Active
-effort: high
 deprecated: true
 superseded_by: /recall
 version: 3.2.0

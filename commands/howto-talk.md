@@ -15,7 +15,7 @@ disable-model-invocation: false
 
 Claude Code prints `Hold space to record.` Hold Space and speak. Release it, and the words appear in the prompt. Press Enter to send them.
 
-The recording goes to Anthropic under your login, not to this Mac. macOS Dictation is the path that stays on the Mac.
+The recording goes to Anthropic under your login. macOS Dictation can stay on the Mac, and Keyboard settings show whether it does.
 
 **### Your Turn.** Run `/voice`. Hold Space and say one sentence. **Completion gate:** your words appear in the prompt before Enter.
 

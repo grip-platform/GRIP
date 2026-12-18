@@ -14,9 +14,10 @@ The roll-up fires on the first tick of each SAST day at or after 08:00.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
-SAST = ZoneInfo("Africa/Johannesburg")
+# A fixed offset, not ZoneInfo("Africa/Johannesburg"): South Africa keeps UTC+2 all year, and
+# Windows has no time zone database, so there the lookup ended every import of radar.
+SAST = timezone(timedelta(hours=2), "SAST")
 SLACK_S = 60
 ROLLUP_HOUR_SAST = 8
 HOUR = 3600
@@ -25,9 +26,11 @@ DAY = 86400
 # Fixed intervals. The reply watch is the exception: its interval decays (below).
 INTERVALS_S = {
     "github_repo": 1800,
+    "issue_watch": 1800,   # comments on the issues the operator named; a quiet issue costs one small gh call
     "vercel_site": 3600,
     "search_console": 86400,   # once a day, after 08:00 SAST: see due()
     "ietf": 21600,
+    "ietf_lists": 3600,   # RATS and SCITT list mail through gog; a quiet hour costs one search
     "mentions": 14400,
 }
 DAILY_AFTER_EIGHT = ("search_console",)

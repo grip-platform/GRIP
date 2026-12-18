@@ -740,7 +740,8 @@ def _parser() -> argparse.ArgumentParser:
     colour.add_argument("--colour", "--color", dest="colour",
                         action="store_true", help="force ANSI colour")
     p.add_argument("--claude-dir", metavar="PATH",
-                   help="data root (default $CLAUDE_DIR, else ~/.claude)")
+                   help="data root (default $CLAUDE_DIR or ~/.claude, where a "
+                        "worktree reads its install's chains); pinned literally when given")
     p.add_argument("--back", type=int, default=0, metavar="N",
                    help="belief scope: Nth-from-last snapshot (wider window)")
     p.add_argument("--limit", type=int, default=64, metavar="N",

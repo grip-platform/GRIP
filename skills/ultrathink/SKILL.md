@@ -1,6 +1,6 @@
 ---
 name: ultrathink
-description: Always-active reasoning protocol layering GRIP's six mechanical HALT guards on top of Claude Code's native extended thinking. Use when invoking /ultrathink or when a task needs mandatory user consultation gates. /ultrathink followed by a question also runs a three-vendor deliberation (Fable 5.1, GPT-6 Astra, DeepSeek v4 Pro) that debates and falsifies before the main thread synthesises.
+description: Always-active reasoning protocol layering GRIP's six mechanical HALT guards on top of Claude Code's native extended thinking. Use when invoking /ultrathink or when a task needs mandatory user consultation gates. /ultrathink followed by a question also runs a three-vendor deliberation (Fable 5.2, GPT-6 Astra, Gemini 4 Carbon) that debates and falsifies before the main thread synthesises.
 ---
 
 # Ultrathink
@@ -11,7 +11,7 @@ Code's native extended thinking (`alwaysThinkingEnabled`) as substrate, adds GRI
 
 ## Status
 
-- **Version**: 4.1.0
+- **Version**: 4.3.0
 - **Status**: Active (PARAMOUNT)
 - **Auto-loads**: At session start
 - **Scope**: Reasoning protocol for ANY project type
@@ -30,7 +30,7 @@ Layer 1: GRIP Ultrathink (this playbook)
   → Workflow phases with checkpoints
 
 Layer 2: Trio deliberation (only on an explicit /ultrathink <question>)
-  → Fable 5.1 + GPT-6 Astra + DeepSeek v4 Pro, three vendors, in parallel
+  → Fable 5.2 + GPT-6 Astra + Gemini 4 Carbon, three vendors, in parallel
   → Round 2: each seat falsifies the other two; the main thread synthesises
 ```
 
@@ -97,6 +97,11 @@ proven itself 3 times, abstract it NOW — don't wait.
 > Going from SOTA frontier models -> replacing one, or go one level lower -> etc."
 > -- V>>, 2026-10-03
 
+On 2026-12-13 V>> replaced DeepSeek v4 Pro with Gemini 4 Carbon as the third seat. As
+read on 2026-12-11, Carbon scored 64.5% on Terminal-Bench 2.1 and 94.2% on ARC-AGI-2,
+and DeepSeek v4 Pro scored 6.67% (rank 52 of 58). DeepSeek's four rungs now sit below
+Carbon as its fallbacks.
+
 ### When it runs, and what "always" means
 
 "Always" is read as: **whenever /ultrathink deliberates**. That is an explicit
@@ -114,7 +119,7 @@ Bare `/ultrathink` still prints this protocol and calls nothing.
 |------|-----------|--------|
 | `fable` | Fable 5.2 | Anthropic |
 | `astra` | GPT-6 Astra on the Codex subscription, max effort | OpenAI |
-| `deepseek` | DeepSeek v4 Pro through HAL | DeepSeek |
+| `carbon` | Gemini 4 Carbon through the council's registry seat | Google |
 
 Three frontier models from three vendors. A model checking a model from its own vendor
 shares that vendor's blind spots (`rules/exogenous-anchor-law.md`), so the seats that
@@ -151,14 +156,20 @@ out is recorded as degraded. This is RAILLM, the Redundant Array of Independent 
 (`~/.hal/docs/RAILLM.md`, on the AI-syscall shim of
 `docs/adr/0001-ai-syscall-canonical-shim.md`), applied seat by seat.
 
-| Seat | Rung 1 | Rung 2 | Rung 3 | Rung 4 |
-|------|--------|--------|--------|--------|
-| fable | `fable-5.2` (claude-fable-5-2) | `fable-5.1` (claude-fable-5-1) | `opus-5.5` (claude-opus-5-5) | none |
-| astra | `astra-codex` (gpt-6-astra, Codex subscription) | `astra-hal` (openai/gpt-6-astra through HAL; paid, so only with `GRIP_CODEX_ALLOW_PAID=1` and an OpenAI key) | `grok-4.6` (xAI) | `gemini-carbon` (gemini-4-carbon) |
-| deepseek | `deepseek-v4-pro` (through HAL) | `deepseek-flash` (through HAL) | `groq-gpt-oss-120b` (Groq) | `gemini-flash` (gemini-2.5-flash) |
+| Seat | Rung 1 | Rung 2 | Rung 3 | Rung 4 | Rung 5 |
+|------|--------|--------|--------|--------|--------|
+| fable | `fable-5.2` (claude-fable-5-2) | `fable-5.1` (claude-fable-5-1) | `opus-5.5` (claude-opus-5-5) | none | none |
+| astra | `astra-codex` (gpt-6-astra, Codex subscription) | `astra-hal` (openai/gpt-6-astra through HAL; paid, so only with `GRIP_CODEX_ALLOW_PAID=1` and an OpenAI key) | `grok-4.6` (xAI) | `gemini-carbon` (gemini-4-carbon) | none |
+| carbon | `gemini-carbon` (gemini-4-carbon) | `deepseek-v4-pro` (through HAL) | `deepseek-flash` (through HAL) | `groq-gpt-oss-120b` (Groq) | `gemini-flash` (gemini-3.5-flash-lite) |
 
 - The Fable seat has no third rung: an Anthropic seat never falls to another vendor
   silently. It is recorded as degraded instead.
+- Astra's fourth rung is Carbon as well, so it is refused while the carbon seat holds
+  Google. A council rung keeps the council's own output floor for its seat: 32,768
+  tokens for Carbon, which can spend an 8,192-token budget reasoning and answer nothing.
+- A fourth seat, `kimi` (`kimi-k3.1-pro-highspeed`, then `kimi-k3.1-pro`, both through
+  HAL, each waiting up to 900 s), is not a trio default: `/meeting-minds`
+  (`lib/meeting_minds.py`) seats it beside the other three.
 - **Vendor disjointness is enforced in code** (roundtable guard F-1). A rung that would
   put a second seat on a vendor already seated is refused before any call, and the ladder
   moves on. Vendors are read off the **model's maker**: Groq's gpt-oss-120b is an OpenAI
@@ -183,7 +194,11 @@ never invented.
   bills the OpenAI API key, unless `GRIP_CODEX_ALLOW_PAID=1` is set (the same opt-in as
   `bin/grip-codex-ladder`), and the footer names the skip
   (`rules/gpt-on-the-subscription-never-credits.md`).
-- **DeepSeek** is cheap pay-per-token through HAL.
+- **Gemini 4 Carbon** is metered on Google's API at 4 US dollars in and 20 out per million
+  tokens (the list price from 1 December 2026). Its 32,768-token output floor caps one
+  call's output at about 0.66 dollars; the prompt adds 4 dollars per million tokens, and a
+  two-round run makes two calls. DeepSeek, now only a fallback, is prepaid per
+  call: an empty balance answers HTTP 402, and the seat moves down its ladder.
 - **Fable** is the session itself when you run on Fable; otherwise one `claude -p` call
   per round on the subscription.
 
@@ -250,7 +265,7 @@ over them as substrate (adopt-native, keep GRIP's guards on top):
 | Routine reasoning / coding | Sonnet 5 (CC 2.1.197 default, 1M) | default |
 | Surgery / VERIFY / hardest architecture | Opus 4.8 at `/effort xhigh` | `/effort xhigh` (CC 2.1.154) |
 | Frontier-generation onboarding opt-in | Opus 4.8 or Fable 5 (Claude 5) | `/model` picker |
-| Budget-bounded thinking | any | `/config thinking=false`, `MAX_THINKING_TOKENS=N`, `--thinking disabled` (CC 2.1.181 / 2.1.166) |
+| Budget-bounded thinking | any except Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable, where thinking cannot be turned off | `/config thinking=false`, `MAX_THINKING_TOKENS=N`, `--thinking disabled` (CC 2.1.181 / 2.1.166) |
 
 The delta ultrathink defends: CC picks a model + effort; GRIP's six guards still HALT
 on uncertainty regardless of tier. A cheaper default (Sonnet 5) never relaxes the
@@ -337,6 +352,8 @@ style.
 
 | Version | Gen | Changes |
 |---------|-----|---------|
+| 4.3.0 | 2026-12-13 | A fourth, non-default `kimi` seat, which `/meeting-minds` seats beside the other three, and a per-rung read bound so Kimi can wait 900 s |
+| 4.2.0 | 2026-12-13 | Gemini 4 Carbon replaces DeepSeek v4 Pro as the third seat (V>>), with DeepSeek's four rungs as its fallbacks; a council rung keeps the council's per-seat output floor, 32,768 tokens for Carbon |
 | 4.1.0 | 2026-10-03 | Trio deliberation on an explicit `/ultrathink <question>`: Fable 5.1, GPT-6 Astra and DeepSeek v4 Pro in parallel, then debate and falsify, with a per-seat RAILLM ladder; the six guards unchanged |
 | 4.0.0 | 491 | CC auto-harness: native extended thinking as substrate, Guard 1 mechanised via HAL council, plain-language terminology |
 | 3.0.0 | 220 | Expanded to 6 guards, `asking-users` integration |

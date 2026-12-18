@@ -96,7 +96,8 @@ def _bail() -> None:
 def _run(args: list[str], timeout: int) -> str | None:
     try:
         proc = subprocess.run(
-            args, capture_output=True, text=True, timeout=timeout, check=False
+            args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, check=False,
         )
     except (subprocess.SubprocessError, OSError):
         return None

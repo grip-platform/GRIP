@@ -31,6 +31,7 @@ exec "$CLAUDE_DIR/bin/grip-py" - "$INTERVAL" <<'PY'
 import sys, time, pathlib
 sys.path.insert(0, str(pathlib.Path.home() / ".grip"))
 from lib.answer_watcher import scan_for_answers, sweep_overdue, notices_held, renotify
+from lib.answer_watcher import announce_new_refs, widen_shared_refs
 from lib.pending_question import PendingStore, parked_board
 from lib.whatsapp_transport import post
 from lib.answer_watcher import OPERATOR_JID
@@ -40,6 +41,15 @@ store = PendingStore(pathlib.Path.home() / ".grip" / "state" / "pending-question
 print(f"[answer-watch] polling every {interval}s", flush=True)
 while True:
     try:
+        # Old questions that still share a ref each get their own, before any
+        # notice names a ref this tick, and the operator is told which refs
+        # replaced the shared ones, a failed message tried again (GRIP#10219).
+        widened = widen_shared_refs(store)
+        if widened:
+            print(f"[answer-watch] gave questions that shared a ref their own: {', '.join(widened)}", flush=True)
+        told = announce_new_refs(store)
+        if told is not None:
+            print(f"[answer-watch] message naming new refs: {'delivered' if told else 'failed, tried again later'}", flush=True)
         # Park anything past the ceiling, whoever asked it. Parking used to
         # require the ASKING session to take another turn, so a session that
         # went idle never parked its question and nothing ever fired.

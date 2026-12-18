@@ -3,7 +3,6 @@ name: prompt-routing
 description: Auto-assesses every non-exempt user prompt and recommends the optimal execution pattern (Direct/Focused/Sprint/FullMesh). Detects both under-specified prompts that need upgrading and over-specified prompts that need downgrading. HITL-agnostic — ships with an A/B/C text fallback that works when AskUserQuestion is unavailable.
 status: PARAMOUNT
 version: 1.0.0
-effort: medium
 chains_to: capability-loading
 triggers:
   - "routing"

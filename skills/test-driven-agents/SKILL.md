@@ -2,7 +2,6 @@
 name: test-driven-agents
 description: Pattern documentation for parallel TDD agents. Aspirational reference for future implementation.
 status: Draft
-effort: low
 version: 0.1.0
 triggers:
   - "test driven agents"

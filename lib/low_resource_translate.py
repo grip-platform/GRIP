@@ -58,13 +58,17 @@ Usage::
 """
 from __future__ import annotations
 
+import itertools
+import json
 import re
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 from lib.improve_kernel import ImproveResult, InnerspeakerGo, fingerprint
+from lib.relay_language_names import READER_NAMES  # the name a reader knows each language by
 
 MODEL_ID = "facebook/nllb-200-distilled-600M"
 DEFAULT_SOURCE_LANG = "eng_Latn"
@@ -459,3 +463,122 @@ def translate_relay_reply_outbound(reply: str, sender_name: str | None) -> str |
             telemetry_path=Path(tmp) / "telemetry.jsonl",
         )
     return result.state.translation
+
+
+# ---------------------------------------------------------------------------
+# Text of any length, and the command line the relay's guest tier runs
+# ---------------------------------------------------------------------------
+#
+# _translate_one stops at 128 tokens, so one call on a whole reply cuts it
+# short, and NLLB is trained on single sentences. These helpers translate a
+# sentence at a time and keep the paragraphs. lib/relay_guest_profile.py runs
+# them through main() in a child process, because the relay drain cannot import
+# this module (see that module's docstring).
+
+
+_PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+# The most words one model call is given. A sentence with no full stop, or a
+# long one, is cut into pieces of this size at word boundaries. Measured
+# 2026-12-17: a 36-word English sentence came back as 36 tokens in tum_Latn
+# and 38 in nya_Latn, so 40 words stays far under the 128-token cap.
+_MAX_UNIT_WORDS = 40
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [p.strip() for p in _PARAGRAPH_BREAK.split(text) if p.strip()]
+
+
+def _lines(paragraph: str) -> list[str]:
+    return [line.strip() for line in paragraph.splitlines() if line.strip()]
+
+
+def _sentences(line: str) -> list[str]:
+    return [s for s in _SENTENCE_BREAK.split(line) if s.strip()]
+
+
+def _bounded(sentence: str) -> list[str]:
+    words = sentence.split()
+    return [" ".join(words[i:i + _MAX_UNIT_WORDS]) for i in range(0, len(words), _MAX_UNIT_WORDS)]
+
+
+def _units(line: str) -> list[str]:
+    return list(itertools.chain.from_iterable(map(_bounded, _sentences(line))))
+
+
+def _line_by_unit(line: str, translate) -> str:
+    return " ".join(translate(unit) for unit in _units(line))
+
+
+def _paragraph_by_line(paragraph: str, translate) -> str:
+    return "\n".join(_line_by_unit(line, translate) for line in _lines(paragraph))
+
+
+def _by_sentence(text: str, translate) -> str:
+    """Translate ``text`` one bounded unit at a time, keeping its paragraphs
+    and its line breaks, so a list or a long sentence is never cut short."""
+    return "\n\n".join(_paragraph_by_line(p, translate) for p in _paragraphs(text))
+
+
+def _converge_sentence(sentence: str, target_lang: str) -> str:
+    # A fresh registry for each sentence: two equal sentences in one reply
+    # would otherwise meet the fixed-point collision translate_converging refuses.
+    with tempfile.TemporaryDirectory(prefix="grip-translate-") as tmp:
+        result = translate_converging(
+            sentence, target_lang,
+            fixed_points_path=Path(tmp) / "fixed-points.jsonl",
+            telemetry_path=Path(tmp) / "telemetry.jsonl",
+        )
+    return result.state.translation
+
+
+def translate_reply(text: str, target_lang: str) -> str:
+    """English text of any length into ``target_lang``, each sentence (or each
+    piece of a long one) through the convergence loop, because a person reads
+    the result."""
+    return _by_sentence(text, lambda s: _converge_sentence(s, target_lang))
+
+
+def translate_reading(text: str, source_lang: str) -> str:
+    """Text of any length from ``source_lang`` into English: one direct
+    translation of each sentence, as translate_inbound_to_english gives."""
+    return _by_sentence(text, lambda s: translate_inbound_to_english(s, source_lang))
+
+
+_DIRECTIONS = {"reply": translate_reply, "reading": translate_reading}
+
+
+def run_cli(direction: str, payload: dict) -> dict:
+    """{code: {"name": ..., "text": ...}} for each requested language that
+    translated. A language that fails is reported on stderr and left out, so
+    one failure never costs the others."""
+    translate = _DIRECTIONS[direction]
+    text = str(payload.get("text") or "")
+    out = {}
+    for code in payload.get("languages") or []:
+        try:
+            out[code] = {"name": READER_NAMES[code], "text": translate(text, code)}
+        except Exception as exc:  # noqa: BLE001 — see the docstring
+            print(f"[low-resource-translate] {code}: {type(exc).__name__}", file=sys.stderr)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m lib.low_resource_translate reply|reading``: JSON
+    {"text", "languages"} on stdin, one JSON line on stdout."""
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 1 or args[0] not in _DIRECTIONS:
+        print("usage: python -m lib.low_resource_translate reply|reading "
+              '< {"text": ..., "languages": [...]}', file=sys.stderr)
+        return 2
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        print("[low-resource-translate] stdin is not JSON", file=sys.stderr)
+        return 2
+    print(json.dumps(run_cli(args[0], payload), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

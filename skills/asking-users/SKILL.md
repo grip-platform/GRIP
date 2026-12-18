@@ -1,7 +1,6 @@
 ---
 name: asking-users
 description: PARAMOUNT skill establishing AskUserQuestion as core GRIP feature. Use proactively for confidence gates, destructive actions, multi-step tasks, and UI/UX decisions, alongside its siblings /creating-wizards and /hitl. Source of truth for all skills requiring user confirmation.
-effort: low
 status: Active
 version: 1.0.0
 triggers:

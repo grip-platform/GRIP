@@ -2,7 +2,8 @@
 name: markdown-expert
 description: Automated markdown linting and fixing for documentation quality - prevents common AI mistakes
 model: haiku
-effort: low
+effort: high
+effort_reason: "Changes files. Not tested yet."
 tools: [Read, Edit, Grep, Glob, Bash]
 skills: [markdown-expert, dependency-guardian, recall, design-principles, concise-communication]
 triggers: ["/markdown-lint", "markdown lint request", "documentation updates"]
@@ -104,7 +105,6 @@ MD-US (Bare underscore identifier outside code)?
 - Implements `markdown-expert` skill from `~/.claude/skills/`
 - Uses patterns from `patterns.json`
 - Triggered by `/markdown-lint` command
-- Reports to efficiency auditor (prevents re-work tokens)
 - MD-US detection and its fix both call `lib/markdown_underscore_check.py` —
   the skill, this agent and `/markdown-lint` share the one implementation
 

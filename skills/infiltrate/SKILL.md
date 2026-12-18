@@ -2,7 +2,6 @@
 name: infiltrate
 description: Audits whether a codebase is actually ready to be released, by reading it from a stranger's position rather than an author's. Separates the four rungs a release audit normally collapses - built, bound, proven, and verifiable-by-a-stranger - then hands every finding to an independent agent whose default verdict is REFUTED, so only findings that survive a real attempt to kill them reach the report. Read-only and zero-footprint by construction. Use when deciding whether something can ship, when a suite spans several repos at different maturities, when an outward claim needs testing against the code that would have to be true for it, or when an audit must not be gradeable by the people who wrote the thing.
 status: Active
-effort: high
 version: 1.0.0
 created: 2026-09-20
 user_invocable: true

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# grip-hal-notices -- forward HAL's warnings to the operator through /notify.
+#
+# HAL's account switch writes a notice when it stops switching or withholds a
+# stop, and nothing read those notices. This sends each new warning, error or
+# critical notice through GRIP's configured /notify backends, once. The first
+# run sends one summary of the backlog instead of replaying it.
+#
+# Usage:  grip-hal-notices            # forward what is new
+#         grip-hal-notices --dry-run  # say what would be sent; send and record nothing
+# The full account is lib/hal_notice_forwarder.py's docstring.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$here/scripts/lib/venv-utils.sh"
+venv="${CLAUDE_DIR:-$HOME/.claude}/venv"
+py="$(resolve_venv_python "$venv")"
+case "$py" in
+  "$venv"/*) ;;
+  *) echo "grip-hal-notices: no GRIP venv at $venv, and GRIP code never runs on the system interpreter" >&2
+     exit 2 ;;
+esac
+cd "$here"
+exec "$py" -m lib.hal_notice_forwarder "$@"

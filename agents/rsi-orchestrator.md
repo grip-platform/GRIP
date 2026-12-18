@@ -2,7 +2,8 @@
 name: rsi-orchestrator
 description: Autonomous RSI loop execution with safety gates, budget tracking, and checkpoint/resume
 model: opus
-effort: max
+effort: high
+effort_reason: "Back to its level before an untested change to max on 2026-04-20."
 tier: 2
 tools:
   - Bash

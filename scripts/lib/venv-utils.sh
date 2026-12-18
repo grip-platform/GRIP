@@ -22,6 +22,22 @@
 : "${PYTHONIOENCODING:=utf-8}"
 export PYTHONIOENCODING
 
+# The line above covers the standard streams only. Files and a child's output still
+# go through the ANSI code page wherever the code names no encoding, and GRIP's
+# files are UTF-8. UTF-8 mode covers both, and it is Python's default from 3.15 on
+# (PEP 686). Python reads it before any code runs, so it has to come from here.
+#
+# The second name says that GRIP set it. A launcher that is about to become a
+# program that is not GRIP's, such as Claude Code, asks for that name and takes both
+# away again. What that program starts may be the Python of somebody's project, and
+# that has to read its files as it does outside GRIP. The operator's own value stays.
+#
+# lib/grip-python.sh and lib/grip-paths.sh set both too, for the hooks. All of this is
+# held by tests/test_grip_starts_python_in_utf8_mode.py (GRIP#6821).
+if [[ -z "${PYTHONUTF8:-}" ]]; then
+    export PYTHONUTF8=1 GRIP_SET_PYTHONUTF8=1
+fi
+
 # The one package GRIP's decision-record signing needs: both limbs of the dual
 # seal, Ed25519 and ML-DSA-65. 48, not 47: 47.0.0 carried ML-DSA only for AWS-LC
 # and BoringSSL builds, and 48.0.0 is the first release whose pip wheels have it

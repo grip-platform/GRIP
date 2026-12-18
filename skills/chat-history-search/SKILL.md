@@ -2,7 +2,6 @@
 name: chat-history-search
 description: Search and reference past conversations, plans, and insights from previous Claude Code sessions. Use when user references past chats, previous sessions, or invokes /remind-yourself.
 status: Active
-effort: high
 deprecated: true
 superseded_by: /recall --query
 version: 2.3.0

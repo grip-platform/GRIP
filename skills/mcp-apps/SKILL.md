@@ -2,7 +2,6 @@
 name: mcp-apps
 description: GRIP Emergent UI components as MCP Apps for interactive conversations. Use when presenting options, confirmations, checklists, kanban boards, decision matrices, or other interactive elements within Claude.
 status: Active
-effort: high
 version: 2.0.0
 triggers:
   - presenting options to user

@@ -2,7 +2,6 @@
 name: authentic-writing
 description: Prevents AI-generated fluff in external content. Opt-in via onboarding. Use when writing LinkedIn posts, Medium articles, public documentation.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-01-01
 visibility: secret

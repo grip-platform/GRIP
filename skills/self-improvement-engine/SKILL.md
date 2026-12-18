@@ -2,7 +2,6 @@
 name: self-improvement-engine
 description: Meta-skill that automates the 10-step improvement cycle - detects patterns, generates skills, creates commands, and triggers documentation. Use when user invokes /auto-improve or says detect inefficiency.
 status: Active
-effort: high
 version: 2.1.0
 priority: PARAMOUNT
 triggers:

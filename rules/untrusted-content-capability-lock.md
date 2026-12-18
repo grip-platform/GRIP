@@ -47,7 +47,13 @@ PR content):
    capability layer, because operational reality (no TTY, batch,
    non-interactive) often forces the prompt layer to be bypassed. A
    control that exists only in the prompt layer is no control once the
-   prompt layer is, legitimately, skipped.
+   prompt layer is, legitimately, skipped. Apply that judgement to the actual
+   tool surface, not the mode's name. Claude Code `acceptEdits` auto-approves
+   file edits and common filesystem commands, not MCP tools. A PreToolUse hook
+   can therefore still emit `ask` for an MCP call there. `bypassPermissions`
+   auto-approves MCP tools, but a hook `deny` still applies (Claude Code
+   permissions and hooks references, read 2026-12-17 against Claude Code
+   2.1.347).
 3. **Worst-case-of-restriction is fail-safe.** An unknown or renamed
    capability name MUST degrade to *fewer* capabilities, never to
    all-capabilities. Verify this property for the specific
@@ -60,6 +66,14 @@ PR content):
    so a mutation that re-adds a dangerous capability fails the test
    (GRIP #2891 `test_build_argv_tool_allowlist_is_capability_locked` is
    the reference).
+
+**Interactive approval may supplement the lock, never replace it.** A
+classified runtime capability may emit `ask` in a permission mode with a
+confirmed operator prompt. The same call must remain denied in
+`bypassPermissions`, or in an unrecognised mode, unless an independent
+operator-controlled launch decision authorises it. Unknown capabilities never
+become approvable by default. An audit row for `ask` records the question only;
+it must not claim that the operator approved.
 
 ## Enforcement tier (knowledge-maturation-functor)
 

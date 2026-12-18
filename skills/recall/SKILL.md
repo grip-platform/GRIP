@@ -2,7 +2,6 @@
 name: recall
 description: The one recall command and GRIP's Rule 0 (Recall First). With no question it resumes the session from every memory subsystem; with a question it answers from local memory in layers, certain answers first, and says what it searched and what it did not. Use before any search, read or delegation, and when resuming work.
 status: Active
-effort: high
 version: 1.0.0
 invocable: true
 invocable_name: recall

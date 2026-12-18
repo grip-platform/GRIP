@@ -20,6 +20,13 @@
 #                             recovery from HAL Council infra failure / AGORA
 #                             hallucination-fail)
 #        - wait             → no action (AGORA hasn't posted yet, or PR fresh)
+#        - hold_for_human   → no workflow_dispatch (PR_NOT_READ has already
+#                             failed to read this exact head SHA
+#                             PR_NOT_READ_RERUN_CAP times -- a broken export
+#                             fails the same way forever, so the tick stops
+#                             paying for another sitting and names the count);
+#                             posts ONE PR comment per held commit so a person
+#                             is told, never a second (GRIP#10241)
 #   5. Appends one summary line per tick to data/agora-convergence-tick.jsonl.
 #
 # IDEMPOTENCY:
@@ -28,6 +35,12 @@
 #     (b) PR is older than stale_after_minutes AND no AGORA comment yet.
 #   - A `merge_ready` / `loop_fixes` / `defer` PR triggers ONLY logging, not
 #     workflow_dispatch — so re-running this tick repeatedly is safe.
+#   - Run it from ONE scheduler. Two ticks that overlap can both read the same
+#     comments and each post the hold notice for one commit, or each dispatch
+#     the same rerun (Codex on GRIP#10247). The shipped launchd job cannot
+#     overlap itself: launchd skips a calendar firing while the job still runs
+#     (launchd.plist(5)). A second scheduler, or a manual run during a
+#     scheduled one, can.
 #
 # CRON SCHEDULING:
 #   Use Claude Code's CronCreate (durable=true) every ~15min, OR a launchd /
@@ -105,6 +118,27 @@ fi
 
 mkdir -p "$(dirname "$TELEMETRY_FILE")"
 
+# GRIP#10241 (Speaker B on GRIP#10247): only a hold notice the tick itself
+# posted stops a second one, so a comment that merely quotes the marker cannot
+# silence a hold. Empty when gh cannot name the account (an Actions token);
+# the router then counts the Actions bot only.
+TICK_LOGIN=$(gh api user --jq .login 2>/dev/null || true)
+
+# GRIP#10241 item (b): post one hold notice to a PR. Returns non-zero when the
+# notice did not reach the PR, so the caller marks its telemetry row and the
+# next tick tries again; it never returns from process_pr itself, so the row
+# for a held PR is always written.
+post_hold_notice() {
+    local org="$1" repo="$2" pr_number="$3" notice="$4" notice_file rc
+    notice_file=$(mktemp "${TMPDIR:-/tmp}/agora-tick-notice.XXXXXX") || return 1
+    _TICK_TMPFILES+=("$notice_file")
+    printf '%s\n' "$notice" > "$notice_file"
+    gh pr comment "$pr_number" --repo "$org/$repo" --body-file "$notice_file" >/dev/null 2>&1
+    rc=$?
+    rm -f "$notice_file"
+    return "$rc"
+}
+
 # ---------------------------------------------------------------------------
 # Per-PR processing (extracted so per-PR failures are isolated)
 # ---------------------------------------------------------------------------
@@ -137,17 +171,20 @@ process_pr() {
         return
     }
     printf '%s' "$comments_json" > "$comments_file"
-    decision=$(PYTHONPATH="$CLAUDE_DIR" "$PYTHON" - "$pr_opened_at" "$NOW_ISO" "$stale_min" "$comments_file" "$pr_head_sha" <<'PYEOF'
+    decision=$(PYTHONPATH="$CLAUDE_DIR" "$PYTHON" - "$pr_opened_at" "$NOW_ISO" "$stale_min" "$comments_file" "$pr_head_sha" "$TICK_LOGIN" <<'PYEOF'
 import json, sys
 from lib.agora_verdict_router import (
     latest_agora_verdict, route_action, should_rerun_stale, genuine_verdict_for_sha,
-    ACTION_WAIT, ACTION_RERUN,
+    pr_not_read_count_for_sha, verdict_matches_head, hold_notice_posted, hold_notice_body,
+    ACTION_WAIT, ACTION_RERUN, ACTION_HOLD_FOR_HUMAN,
+    PR_NOT_READ_TOKEN, PR_NOT_READ_RERUN_CAP,
 )
 
 pr_opened_at = sys.argv[1]
 now_iso = sys.argv[2]
 stale_min = int(sys.argv[3])
 head_sha = sys.argv[5]
+tick_login = sys.argv[6]
 
 # Payload arrives by path (NOT stdin — stdin carries this program). Fail
 # CLOSED on an unreadable/empty payload: an empty read must never be taken
@@ -169,14 +206,70 @@ except json.JSONDecodeError:
 
 latest = latest_agora_verdict(comments)
 verdict = latest["verdict"] if latest else None
-action = route_action(verdict)
+# The verdict AGORA stamped for the commit this sweep listed as the head, or
+# None (GRIP#9068). `verdict` above may be for an older commit; computed once
+# here and reused below, rather than calling this pure function twice.
+verdict_for_head = genuine_verdict_for_sha(comments, head_sha)
+# PR_NOT_READ sittings stamped for the CURRENT head, whichever comment is the
+# newest overall: both branches below cap their reruns on this one count.
+head_not_read = pr_not_read_count_for_sha(comments, head_sha)
 
-# Promote WAIT → RERUN when PR is stale + no AGORA yet (workflow_dispatch eligible).
-if action == ACTION_WAIT and should_rerun_stale(pr_opened_at, now_iso, latest, stale_min):
-    action = ACTION_RERUN
-    reason = "stale_no_agora"
+# GRIP#10214 (Codex review on GRIP#10240, PRRT_kwDOQxAegc6-RI8d): the
+# OVERALL newest comment can be a delayed PR_NOT_READ for an OLDER,
+# already-superseded head -- dispatched before a push landed, taking
+# longer to fail than a fast genuine review of the NEW commit. Routing on
+# it as if it described the CURRENT head would recreate the exact rerun
+# loop item 1 fixed: the cap counts failures for the CURRENT head, not for
+# the commit that stale comment names, and the tick keeps asking for a rerun
+# its own idempotency check keeps discarding when the current head already
+# has a genuine verdict. So this branch decides on the current head instead.
+if verdict == PR_NOT_READ_TOKEN and not verdict_matches_head(latest, head_sha):
+    if verdict_for_head is not None:
+        # GRIP#10241 item (c): the current head's own settled verdict, labelled
+        # as route_action labels it, so a REQUEST_CHANGES logs loop_fixes and
+        # a DEFER_CHANGES logs defer instead of "wait". A MERGE reaches the
+        # auto_merge case, whose own CI-green, bootstrap-exclusion and head-pin
+        # checks are unchanged. Never a rerun: the reviewer skips a commit that
+        # already has a genuine verdict (lib/agora_pr_review.py
+        # ::_idempotent_skip_conclusion), so a rerun for a legacy FAIL, ERROR
+        # or HALLUCINATION token could never post anything new.
+        routed = route_action(verdict_for_head)
+        action = ACTION_WAIT if routed == ACTION_RERUN else routed
+        reason = f"stale_not_read_head_verdict:{verdict_for_head}"
+    elif head_not_read >= PR_NOT_READ_RERUN_CAP:
+        # GRIP#10241 item (a): the current head has already failed to be read
+        # as often as the cap allows. The branch below holds such a head, so
+        # this one does too, instead of paying for one more sitting.
+        action, reason = ACTION_HOLD_FOR_HUMAN, f"pr_not_read_cap_exceeded:{head_not_read}"
+    elif should_rerun_stale(pr_opened_at, now_iso, None, stale_min):
+        action, reason = ACTION_RERUN, "stale_no_agora"
+    else:
+        action, reason = ACTION_WAIT, "stale_not_read_for_older_commit"
 else:
-    reason = "verdict_routed" if verdict else "agora_pending"
+    # The newest AGORA comment is about the current head, or names no commit:
+    # route on it as it is, a PR_NOT_READ included (route_action reruns that).
+    action = route_action(verdict)
+    # GRIP#10214 item 2: a broken export (no known clone, a clone that never
+    # fetches) can fail PR_NOT_READ the SAME way forever, and ACTION_RERUN
+    # workflow_dispatches a new paid council sitting on every tick with no
+    # bound. Once this exact head SHA has already failed to be read this
+    # many times, stop paying for another sitting and hold the PR for a
+    # human instead.
+    if action == ACTION_RERUN and verdict == PR_NOT_READ_TOKEN and head_not_read >= PR_NOT_READ_RERUN_CAP:
+        action = ACTION_HOLD_FOR_HUMAN
+        reason = f"pr_not_read_cap_exceeded:{head_not_read}"
+    # Promote WAIT → RERUN when PR is stale + no AGORA yet (workflow_dispatch eligible).
+    elif action == ACTION_WAIT and should_rerun_stale(pr_opened_at, now_iso, latest, stale_min):
+        action = ACTION_RERUN
+        reason = "stale_no_agora"
+    else:
+        reason = "verdict_routed" if verdict else "agora_pending"
+
+# GRIP#10241 item (b): a hold reaches a person through ONE PR comment per held
+# commit. Empty when no hold, or when an earlier tick already posted it.
+hold_notice = ""
+if action == ACTION_HOLD_FOR_HUMAN and not hold_notice_posted(comments, head_sha, tick_login):
+    hold_notice = hold_notice_body(head_sha, head_not_read)
 
 print(json.dumps({
     "verdict": verdict,
@@ -184,9 +277,8 @@ print(json.dumps({
     "reason": reason,
     "latest_agora_created_at": latest["created_at"] if latest else None,
     "latest_agora_comment_id": latest["comment_id"] if latest else None,
-    # The verdict AGORA stamped for the commit this sweep listed as the head,
-    # or None (GRIP#9068). The latest verdict above may be for an older commit.
-    "verdict_for_head": genuine_verdict_for_sha(comments, head_sha),
+    "verdict_for_head": verdict_for_head,
+    "hold_notice": hold_notice,
 }))
 PYEOF
     )
@@ -328,6 +420,24 @@ PYEOF
             ;;
         wait)
             log_info "$org/$repo#$pr_number: WAIT (AGORA pending, PR fresh)"
+            ;;
+        hold_for_human)
+            log_info "$org/$repo#$pr_number: HOLD — $reason (PR_NOT_READ has already failed to read this commit this many times; no further automatic rerun, needs a human)"
+            # GRIP#10241 item (b): tell a person on the PR itself, once per
+            # held commit. The router leaves the notice empty when an earlier
+            # tick already posted it, so this case stays safe to repeat.
+            local hold_notice
+            hold_notice=$(echo "$decision" | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin).get('hold_notice') or '', end='')")
+            if [[ -z "$hold_notice" ]]; then
+                log_info "$org/$repo#$pr_number: the hold notice for ${pr_head_sha:0:12} is already on the PR"
+            elif [[ "$DRY_RUN" == "1" ]]; then
+                log_info "$org/$repo#$pr_number: DRY_RUN would post the hold notice for ${pr_head_sha:0:12}"
+            elif ! post_hold_notice "$org" "$repo" "$pr_number" "$hold_notice"; then
+                # No marker reached the PR, so the next tick tries again. The
+                # telemetry row below is still written (Speaker B on GRIP#10247).
+                log_error "$org/$repo#$pr_number: the hold notice was not posted (mktemp or gh pr comment failed); the next tick tries again"
+                reason="${reason}__hold_notice_failed"
+            fi
             ;;
         error|*)
             log_error "$org/$repo#$pr_number: action=$action reason=$reason"

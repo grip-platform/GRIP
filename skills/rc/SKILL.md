@@ -1,7 +1,6 @@
 ---
 name: rc
 description: Remote-control THIS Claude Code session from your phone — continue your CURRENT conversation (with its context) over WhatsApp/Slack/Discord, not a blank remote sub-session. Thin operator verb over the already-built operator-session fork routing + grip-channel relay; reimplements nothing. Use for "/rc", "remote control", "continue on phone", "control this session from my phone", "drive this session from WhatsApp", "pick this up on my phone". Honest by design — if the session stamp is stale or the relay is down, it says so and degrades to a cold per-channel session rather than faking continuity.
-effort: low
 status: Active
 version: 1.0.0
 see_also:

@@ -4,16 +4,18 @@ A dispatched subagent receives MEMORY.md and the safety-core rules, and
 nothing else. For that actor MEMORY.md is not an index of memory, it *is*
 memory. Whatever is not on it does not exist.
 
-Eviction from that index has always been positional: ``lines[:195]``, a
-tail-drop that makes AGE the predictor of whether a record reaches a
-subagent. Measured on the live corpus, 10 of the 10 newest memory files had
-a live pointer and 0 of the 100 oldest did — a cliff, not a gradient. So the
-records that most need to travel (the ones written after an irreversible
-harm, which are by definition old) are exactly the ones the policy drops.
+A full index gives some pointers up, and they move to an archive file
+(``lib/memory_index_archive.py``). Settled project and reference notes go first,
+and then the other records, the one changed longest ago first. That makes AGE the
+predictor of whether a standing instruction reaches a subagent. Measured on the
+live corpus on 2026-08-25, 10 of the 10 newest memory files had a live pointer
+and 0 of the 100 oldest did — a cliff, not a gradient. So the records that most
+need to travel (the ones written after an irreversible harm, which are by
+definition old) are the first standing instructions the policy moves out.
 
 This module adds the missing axis. A record may declare itself BINDING, and
-a binding record is partitioned out of the evictable tail rather than
-competing with the newest arrival for position.
+a binding record is partitioned out of the lines that may leave rather than
+competing with the newest arrival on age.
 
 The field is deliberately hard to reach for:
 

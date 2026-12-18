@@ -2,7 +2,6 @@
 name: intel
 description: Cross-platform intel orchestrator — routes /intel <platform> to the Discord or LinkedIn IntelAdapter with a Phase-1 mode (strat-ops / founder / sneak) shaping the IntelScope. Emits a PRECOG-IDR per scan invocation for replay determinism. Outbound to the operator goes through the relay topology (Mac WA, VPS Slack+Discord) — adapters never speak directly to recipients.
 status: Active
-effort: medium
 version: 1.0.0
 created: 2026-05-26
 generation: 866

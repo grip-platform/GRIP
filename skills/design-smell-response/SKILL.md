@@ -2,7 +2,6 @@
 name: design-smell-response
 description: PARAMOUNT skill for responding to [IMPROVEMENT HEATMAP] signals. Defines protocol for reviewing components improved 3+ times, SRP analysis, refactor decisions, and effectiveness verification.
 status: Active
-effort: medium
 version: 1.0.0
 priority: PARAMOUNT
 triggers:

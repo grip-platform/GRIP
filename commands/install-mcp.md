@@ -1,146 +1,51 @@
 # Install MCP Server Command
 
-Automated MCP (Model Context Protocol) server installation using the official `claude mcp add` CLI.
+Add an MCP server to Claude Code for all your projects, without a token in the chat or on a command line.
 
 ## Usage
 
 ```text
-/install-mcp [server-name|--list|--verify]
+/install-mcp [what you want to connect]
 ```
 
-## Examples
+## Steps
 
-### Install Specific Server
+1. Run `claude mcp list`. If the server is there already, say so and stop.
+2. Find the server's package and its settings on the vendor's own page, and name that page. Check that the package exists with `npm view <package> version deprecated`. Never install a name that you guessed.
+3. Choose the form:
 
-```bash
-/install-mcp github
-```
+   - **No secret needed.** Run it yourself:
 
-Installs GitHub MCP server:
+     ```bash
+     claude mcp add --scope user <name> -- npx -y <package>
+     ```
 
-1. Runs `claude mcp add --scope user --transport stdio github -- npx -y @modelcontextprotocol/server-github`
-2. Prompts for GitHub Personal Access Token (if required)
-3. Verifies installation with `claude mcp list`
+   - **A token or another secret needed.** Never ask for the secret in the chat, because the session's history keeps it. Give the user one command, with the real name, secret and package filled in, to run in their own terminal:
 
-### List Available Servers
+     ```bash
+     ~/.claude/bin/grip-mcp-add example --secret EXAMPLE_TOKEN -- npx -y @example/server
+     ```
 
-```text
-/install-mcp --list
-```
+     It asks for the secret and shows nothing as they type. A setting that is no secret goes in with `--env NAME=VALUE`. Inside a session the command refuses to run.
 
-Shows all servers from `~/.claude/mcp-registry.json` with their status.
+4. Ask the user to restart Claude Code, then run `claude mcp list` and report what it says about the server.
 
-### Verify Current Installation
+## Where the server is kept
 
-```text
-/install-mcp --verify
-```
-
-Runs `claude mcp list` to show connected servers and their health.
-
-## How It Works
-
-**IMPORTANT**: This command uses the official `claude mcp add` CLI, NOT npm install.
-
-```bash
-# Correct method (what this command does)
-claude mcp add --scope user --transport stdio github -- npx -y @modelcontextprotocol/server-github
-
-# Wrong method (deprecated)
-npm install -g @modelcontextprotocol/server-github  # DON'T DO THIS
-```
-
-### Configuration Locations
-
-| Scope | Location | Use Case |
-|-------|----------|----------|
-| `user` | `~/.claude.json` → `mcpServers` | All projects (recommended) |
-| `project` | `.mcp.json` in project root | Team shared |
-| `local` | Project-specific in ~/.claude.json | Just this project |
-
-## Interactive Configuration
-
-For servers requiring environment variables:
-
-```text
-Installing GitHub MCP Server...
-
-GitHub Personal Access Token required.
-Scopes needed: repo, workflow, read:org
-
-Get token at: https://github.com/settings/tokens
-
-Enter token (input hidden): ********
-
-Running: claude mcp add --scope user -e GITHUB_TOKEN=*** github -- npx -y @modelcontextprotocol/server-github
-
-Verifying...
-github: npx -y @modelcontextprotocol/server-github - Connected
-```
-
-## Available Servers
-
-From `~/.claude/mcp-registry.json`:
-
-| Server | Priority | Requires Token | Token Savings |
-|--------|----------|----------------|---------------|
-| github | High | GITHUB_TOKEN | 2k per PR |
-| context7 | Medium | No | 3k per lookup |
-| playwright | Medium | No | 1k per test |
-| notion | Low | NOTION_TOKEN | 1k per sync |
-| filesystem | Low | No | 500 |
-
-## Verification
-
-After installation:
-
-```bash
-# Check all MCP servers
-claude mcp list
-
-# Expected output:
-# github: npx -y @modelcontextprotocol/server-github - Connected
-# context7: npx -y @upstash/context7-mcp - Connected
-```
+| Scope | File | Use |
+|-------|------|-----|
+| `user` | `~/.claude.json` | All your projects, on this machine only |
+| `project` | `.mcp.json` in the repository | Everyone who has the repository. Put no secret there |
+| `local` | `~/.claude.json`, under one project | One project, on this machine only |
 
 ## Troubleshooting
 
-**Issue:** Server not appearing after install
-
-**Solution:**
-
-1. Restart Claude Code completely
-2. Run `claude mcp list` to verify
-3. Check `~/.claude.json` for `mcpServers` key
-
-**Issue:** Token not working
-
-**Solution:**
-
-1. Remove server: `claude mcp remove github`
-2. Re-add with correct token: `claude mcp add --scope user -e GITHUB_TOKEN=xxx github -- npx -y @modelcontextprotocol/server-github`
-
-**Issue:** Wrong scope used
-
-**Solution:**
-
-```bash
-# Remove from wrong scope
-claude mcp remove --scope local github
-
-# Add to correct scope
-claude mcp add --scope user github -- npx -y @modelcontextprotocol/server-github
-```
-
-## Integration
-
-- Reads server definitions from `~/.claude/mcp-registry.json`
-- Uses `claude mcp add` CLI (official method)
-- Stores config in `~/.claude.json` under `mcpServers` key
-- Verifies with `claude mcp list`
+- **The server does not appear.** Restart Claude Code completely, then run `claude mcp list`.
+- **The token does not work.** Run `claude mcp remove <name>`, then add the server again with the command from step 3.
+- **"Claude Code did not add the server."** The line above it gives the reason. `grip-mcp-add` needs Claude Code 2.1.327 or newer.
 
 ## See Also
 
-- `claude mcp --help` - Official MCP CLI documentation
-- `~/.claude/mcp-registry.json` - Available servers registry
-- `~/.claude/CLAUDE.md` - MCP Server Integration section
+- `claude mcp --help`
+- `docs/MCP_SETUP.md`
+- `/connect-slack`

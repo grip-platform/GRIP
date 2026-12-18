@@ -2,7 +2,6 @@
 name: show
 description: "Opens a file in its default application, opens a folder in the file manager, or reveals an item selected inside its parent folder, on macOS, Linux, Windows Git Bash, WSL and a headless box, by running bin/grip-show. Use when the operator says /show, open this, show me the document, reveal it in Finder, or wants to read a deliverable the session just produced."
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-10-26
 user_invocable: true

@@ -1,0 +1,45 @@
+{
+  "root": "~/CCTV",
+  "camera_name": "FaceTime HD Camera",
+  "mic_name": "MacBook Pro Microphone",
+  "video_bitrate": 1400000,
+  "server": {
+    "bind": "127.0.0.1",
+    "port": 2288,
+    "public_host": "your-mac.your-tailnet.ts.net",
+    "public_port": 2288,
+    "allowed_logins": ["you@github"],
+    "allowed_nodes": ["192.0.2.10"],
+    "cookie_days": 30,
+    "pairing_minutes": 10,
+    "media_token_seconds": 7200,
+    "live_segments": 6
+  },
+  "upload": {
+    "enabled": true,
+    "host": "192.0.2.10",
+    "user": "gripcctv",
+    "port": 2222,
+    "key": "~/.ssh/grip-cctv-upload",
+    "recipients": ["age1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+    "heartbeat_seconds": 5,
+    "receipts_seconds": 10,
+    "batch_max": 30
+  },
+  "alerts": {
+    "whatsapp": true,
+    "min_people": 2,
+    "window": 5,
+    "need": 3,
+    "clear_seconds": 30,
+    "cooldown_seconds": 300
+  },
+  "retention": {
+    "local_cap_gib": 20,
+    "free_reserve_gib": 10,
+    "hard_floor_gib": 2,
+    "speech_keep_hours": 24,
+    "transcripts_days": 30,
+    "events_days": 30
+  }
+}

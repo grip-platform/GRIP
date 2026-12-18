@@ -7,6 +7,16 @@ using Reciprocal Rank Fusion (RRF) for better recall.
 
 Adapted from Cortex by Tomas Hjertefolger (MIT License).
 https://github.com/hjertefolger/cortex
+
+The folder of the project's transcripts comes from path_encoding.project_dir,
+which gives the name that Claude Code itself uses on every platform. It lies
+under the install folder that claude_dir.get_claude_dir gives: CLAUDE_DIR when
+that is set, and the .claude folder of the home folder when it is not.
+
+Every read of another program's output names UTF-8, and the command prints
+UTF-8. On Windows the default for both is cp1252. One byte that cp1252 has no
+character for ends such a read, and one character that cp1252 lacks ends such a
+print.
 """
 
 import json
@@ -17,28 +27,41 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-CLAUDE_DIR = Path.home() / ".claude"
+
+def _ensure_own_lib() -> None:
+    """Put this module's own lib folder on sys.path once, never the shared tree's (GRIP#9857)."""
+    own_lib = str(Path(__file__).resolve().parent)
+    if own_lib not in sys.path:
+        sys.path.insert(0, own_lib)
+
+
+_ensure_own_lib()
+from claude_dir import get_claude_dir  # noqa: E402
+from path_encoding import project_dir  # noqa: E402
+
+# The install folder: CLAUDE_DIR when it is set, else the home folder's .claude.
+CLAUDE_DIR = get_claude_dir()
 
 
 def get_project_history_dir(project_path: str = None) -> Optional[Path]:
-    """Get the history directory for current or specified project."""
+    """Get the history directory for current or specified project.
+
+    path_encoding.project_dir names the folder as Claude Code itself does. A name
+    made by hand from '/' and '.' alone is a full path on Windows, and pathlib
+    joins a full path as a folder outside projects/ (GRIP#6821 part 16).
+    """
     if not project_path:
         project_path = os.getcwd()
 
-    # Encode path: ~/project -> -Users-you-project
-    encoded = project_path.replace("/", "-").replace(".", "-")
-    if encoded.startswith("-"):
-        encoded = encoded  # Keep leading dash
-
-    history_dir = CLAUDE_DIR / "projects" / encoded
+    history_dir = project_dir(project_path, CLAUDE_DIR)
     if history_dir.exists():
         return history_dir
 
     # Try to find with fd
     try:
         result = subprocess.run(
-            ["fd", "-t", "d", "--", encoded, str(CLAUDE_DIR / "projects")],
-            capture_output=True, text=True, timeout=5
+            ["fd", "-t", "d", "--", history_dir.name, str(CLAUDE_DIR / "projects")],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
         )
         if result.stdout.strip():
             return Path(result.stdout.strip().split("\n")[0])
@@ -86,7 +109,8 @@ def keyword_search(query: str, history_dir: Path, limit: int = 20) -> list[dict]
         "--glob", "*.jsonl", "--glob", "!agent-*",
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=30)
     except subprocess.TimeoutExpired:
         return []
     except Exception as e:
@@ -103,11 +127,27 @@ def keyword_search(query: str, history_dir: Path, limit: int = 20) -> list[dict]
     return results[:limit]
 
 
-def _ensure_own_lib() -> None:
-    """Put this module's own lib folder on sys.path once, never the shared tree's (GRIP#9857)."""
-    own_lib = str(Path(__file__).resolve().parent)
-    if own_lib not in sys.path:
-        sys.path.insert(0, own_lib)
+def _semantic_row(result) -> dict | None:
+    """One row of the embeddings engine as a search result, or None for a row that is not a dict.
+
+    The live engine returns rows whose ``metadata`` key is present with the value
+    None (measured 2 of 10 rows on 2026-09-22), so a default on
+    ``.get("metadata", {})`` never applies. Normalise per row and fall back to the
+    top-level ``session_id`` / ``created_at`` the rows carry.
+    """
+    if not isinstance(result, dict):
+        return None
+    meta = result.get("metadata")
+    if not isinstance(meta, dict):
+        meta = {}
+    content = result.get("content") or ""
+    return {
+        "session_id": meta.get("session_id") or result.get("session_id") or "",
+        "content": content[:500],
+        "timestamp": meta.get("timestamp") or result.get("created_at") or "",
+        "score": result.get("score", result.get("final_score", 0.0)),
+        "source": "semantic"
+    }
 
 
 def semantic_search(query: str, limit: int = 20) -> list[dict]:
@@ -130,23 +170,9 @@ def semantic_search(query: str, limit: int = 20) -> list[dict]:
         )
 
         for result in search_results:
-            if not isinstance(result, dict):
-                continue
-            # The live engine returns rows whose ``metadata`` key is present with
-            # the value None (measured 2 of 10 rows on 2026-09-22), so a default
-            # on ``.get("metadata", {})`` never applies. Normalise per row and fall
-            # back to the top-level ``session_id`` / ``created_at`` the rows carry.
-            meta = result.get("metadata")
-            if not isinstance(meta, dict):
-                meta = {}
-            content = result.get("content") or ""
-            results.append({
-                "session_id": meta.get("session_id") or result.get("session_id") or "",
-                "content": content[:500],
-                "timestamp": meta.get("timestamp") or result.get("created_at") or "",
-                "score": result.get("score", result.get("final_score", 0.0)),
-                "source": "semantic"
-            })
+            row = _semantic_row(result)
+            if row is not None:
+                results.append(row)
 
     except ImportError:
         # Embeddings not available, fall back to keyword only
@@ -232,6 +258,11 @@ def hybrid_search(
 def main():
     """CLI interface for hybrid history search."""
     import argparse
+    from _compat import ensure_utf8_stdio
+
+    # The text form prints transcript text. A Windows pipe takes cp1252 by default,
+    # and one character that cp1252 lacks would end the print with an error.
+    ensure_utf8_stdio()
 
     parser = argparse.ArgumentParser(description="Hybrid history search")
     parser.add_argument("query", help="Search query")

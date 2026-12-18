@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -48,7 +49,9 @@ _LIB = Path(__file__).resolve().parent.parent / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+from _compat import ensure_utf8_stdio  # noqa: E402
 from claude_dir import get_claude_dir  # noqa: E402
+from path_encoding import project_dir  # noqa: E402
 from pattern_mining import (  # noqa: E402
     friction_turns,
     load_transcript,
@@ -63,6 +66,18 @@ DEFAULT_STALE_HOURS = 30  # a daily cadence, plus slack for a missed slot
 
 class AmbiguousCorpus(Exception):
     """Several genuinely different memory corpora exist and none was named."""
+
+
+def _same_folder_name(one: str, other: str) -> bool:
+    """True when the two names are one folder name by ``os.path.normcase``.
+
+    On Windows that is without regard to case. Claude Code can write a project folder with
+    a small drive letter where ``Path.resolve`` gives a capital one, and NTFS holds the two
+    spellings as one name. On POSIX ``os.path.normcase`` changes nothing, so the names must
+    be equal letter for letter. That is stricter than a macOS volume that ignores case, and
+    it is what this tool did there before.
+    """
+    return os.path.normcase(one) == os.path.normcase(other)
 
 
 def _memory_dir(root: Path) -> Path | None:
@@ -90,8 +105,13 @@ def _memory_dir(root: Path) -> Path | None:
     # which the slug match holds 456 records and the rest hold 2 to 7 — so picking by sort
     # order could have reported "2 records, 0 unreachable", a confidently clean bill on a
     # corpus nobody asked about.
-    slug = str(root.resolve()).replace("/", "-").replace(".", "-")
-    own = [p for p in resolved if p.parent.name == slug]
+    #
+    # The slug comes from path_encoding, the one place that holds Claude Code's rule for a
+    # project folder's name. A name made by hand from '/' and '.' alone is a full path on
+    # Windows. No folder had that name, so every run with several corpora ended as
+    # ambiguous (GRIP#6821 part 18).
+    slug = project_dir(str(root.resolve()), root).name
+    own = [p for p in resolved if _same_folder_name(p.parent.name, slug)]
     if len(own) == 1:
         return own[0]
     raise AmbiguousCorpus(
@@ -169,7 +189,7 @@ def _receipt_path(root: Path) -> Path:
 def _newest_receipt(path: Path) -> dict | None:
     if not path.is_file():
         return None
-    rows = [ln for ln in path.read_text(errors="replace").splitlines() if ln.strip()]
+    rows = [ln for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
     for line in reversed(rows):
         try:
             return json.loads(line)
@@ -220,7 +240,7 @@ def cmd_receipt(args, root: Path) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         stamp = {"at": datetime.now(timezone.utc).isoformat(), "note": args.write}
         stamp.update(_measure_for_receipt(root))
-        with path.open("a") as fh:
+        with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(stamp) + "\n")
         count = stamp.get("unreachable")
         detail = f"unreachable={count}" if count is not None else f"UNMEASURED ({stamp.get('measure_error')})"
@@ -297,4 +317,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # The tool prints paths. A harness captures the output, and on Windows a captured
+    # stream is cp1252, which cannot write every path: `sessions` and the receipt check
+    # ended in UnicodeEncodeError for an install below a folder with an arrow in its name,
+    # with exit 1, which this tool also gives for "something outstanding".
+    ensure_utf8_stdio()
     raise SystemExit(main())

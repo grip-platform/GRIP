@@ -2,7 +2,6 @@
 name: improvement-tracking
 description: PARAMOUNT skill for recursive self-improvement tracking. Logs improvements, detects design smells via heatmap, emits [IMPROVEMENT HEATMAP] signal when components hit 3x threshold.
 status: Active
-effort: medium
 version: 1.0.0
 priority: PARAMOUNT
 triggers:

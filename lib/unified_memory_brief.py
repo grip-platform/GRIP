@@ -11,7 +11,8 @@ Usage:
 Output: Structured markdown wrapped in <unified-memory-brief> tags.
 When --inject-memory is passed, also writes a compact brief into
 the project's memory/MEMORY.md for persistent context injection.
-Exit 0 on success; exit 1 on no instance found (default). With
+Exit 0 on success; exit 1 on no instance found (default), and when
+--inject-memory could not update MEMORY.md. With
 --skip-if-no-instance, a missing instance is a clean no-op (exit 0)
 instead — for best-effort callers (e.g. grip_save) where a project that
 is not yet GRIP-initialised is an expected, non-failure condition.
@@ -20,8 +21,9 @@ is not yet GRIP-initialised is an expected, non-failure condition.
 import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 # Path-portability shim (rules/path-portability.md): CLAUDE_DIR resolves to
 # $CLAUDE_DIR env (when set) or $HOME/.claude.
@@ -45,7 +47,18 @@ PROJECTS_DIR = CLAUDE_DIR / "projects"
 if str(_LIB) not in sys.path:  # own lib (GRIP#9857), not CLAUDE_DIR's
     sys.path.insert(0, str(_LIB))
 from path_encoding import encode_project_path  # noqa: E402
-from memory_lock import locked_write  # noqa: E402
+from memory_index_archive import (  # noqa: E402
+    ARCHIVES_POINTER,
+    Entry,
+    IndexCannotFit,
+    Limits,
+    archive,
+    entries_to_move,
+    links_to_archives,
+    pointer_target,
+    without,
+)
+from memory_lock import LockTimeoutError, locked_read_modify_write  # noqa: E402
 import next_step_block  # noqa: E402
 
 
@@ -610,9 +623,11 @@ BRIEF_START_MARKER = "<!-- GRIP-BRIEF-START -->"
 BRIEF_END_MARKER = "<!-- GRIP-BRIEF-END -->"
 MEMORY_LINE_LIMIT = 195  # 5-line safety margin from 200-line platform truncation
 
-# The OTHER cap, and the one that actually fires. The harness truncates MEMORY.md
-# on load at ~24.4 KiB of characters (24.4 * 1024 = 24_986); 24_000 leaves roughly
-# the same proportional margin the line limit takes. Kept as a literal rather than
+# The OTHER cap, and the one that actually fires. The harness loads 25,000 characters
+# of MEMORY.md; 24_000 leaves roughly the same proportional margin the line limit takes.
+# It counts characters, not bytes, although its warning says "24.4KB": Claude Code 2.1.336
+# compares `trimmed.length` with 25000 (read in its own script on 2026-12-04, GRIP#10413).
+# So an index full of dashes and accents needs no margin of its own. Kept as a literal rather than
 # imported for the reason lib/auto_memory_writer.py records at its own copy: that
 # module and lib/grip_doctor.py use incompatible sys.path conventions, and a
 # duplicated literal that works beats an import that silently disables the check.
@@ -699,190 +714,136 @@ def strip_brief_section(content: str) -> str:
     return content[:start_idx] + content[end_idx:]
 
 
-# A MEMORY.md pointer is a bullet whose whole purpose is to name one memory
-# file, in the shape lib/auto_memory_writer.py writes:
-#     - [hook](./file.md) — hook.
-# The line must END after the link, or after a dash-introduced description.
-# Without that end anchor a prose bullet ("- [notes](notes.md) for background
-# reading") also matched and inflated the headline figure. Leading whitespace
-# is allowed so an indented pointer is not silently under-counted, and an
-# optional link title is tolerated. The separator must be an EM/EN DASH,
-# which is what auto_memory_writer actually writes, or " -- ", the operator's
-# rendering of an em dash (rules/em-dash-double-hyphen.md) that the live index
-# uses: measured 2026-11-24, the em/en form alone matched 5 of 56 pointers
-# (GRIP#9366). A single hyphen stays out, because accepting it let dashed
-# prose ('- [notes](notes.md) - see this') through. Trailing whitespace is
-# tolerated, which a bare $ rejected.
-_POINTER_RE = re.compile(
-    r'^\s*- \[[^\]]+\]\([^)\s]*\.md(?:\s+"[^"]*")?\)\s*(?:(?:[—–]|--)\s.*)?\s*$',
-    re.M,
-)
-TRUNCATION_LOG = CLAUDE_DIR / "logs" / "memory-truncation.jsonl"
+def truncation_log() -> Path:
+    """Where a trim is logged: in the CLAUDE_DIR of this moment.
 
-
-def _log_truncation(
-    memory_file: Path, discarded: List[str], kept_count: int
-) -> None:
-    """Record that MEMORY.md lines were discarded by the line-limit trim.
-
-    The trim keeps the HEAD and drops the TAIL, which is where every append
-    lands — so it does not bound a growing file, it destroys the most recent
-    entries. It previously did so silently and returned success, which is why
-    the loss went unnoticed: 286 memory files ended up unreferenced with no
-    signal anywhere that anything had been removed.
-
-    This does not change what is written. It makes the removal observable, so
-    the loss can be measured before the eviction policy itself is redesigned.
-    ``pointers_discarded`` is the load-bearing figure: it turns "trimmed 5
-    lines" into "destroyed 3 memory pointers".
-
-    Only ever called for a trim that REACHED DISK. A failed write destroyed
-    nothing, so it produces no record at all — a log whose purpose is
-    measuring real loss must not contain entries for losses that did not
-    occur.
-
-    The JSONL append is fail-open, and the stderr warning sits OUTSIDE that
-    guard with a guard of its own: a logging failure must not swallow the
-    only human-visible signal, and a signal failure (a closed stderr) must
-    not escape and fail a write that already succeeded.
+    A path that was fixed at import is the wrong one for a process that moves CLAUDE_DIR
+    later. A test run does that, so its trims were logged in this machine's real log.
     """
-    pointers = len(_POINTER_RE.findall("\n".join(discarded)))
+    return get_claude_dir() / "logs" / "memory-truncation.jsonl"
 
+
+def _warn(message: str) -> None:
+    """Print one line to stderr; a stream that is closed or gone must not fail the write.
+
+    OSError covers a broken pipe. ValueError covers a stream that is already closed
+    ("I/O operation on closed file"), which is not an OSError.
+    """
     try:
-        record = {
-            "event": "memory_index_truncated",
-            "file": str(memory_file),
-            "lines_kept": kept_count,
-            "lines_discarded": len(discarded),
-            "pointers_discarded": pointers,
-            # First NON-BLANK discarded line: the trim boundary can land on a
-            # blank line, and a blank sample makes the record useless exactly
-            # when someone is trying to identify what was lost.
-            "first_discarded": next(
-                (line[:200] for line in discarded if line.strip()), ""
-            ),
-        }
-        TRUNCATION_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with TRUNCATION_LOG.open("a", encoding="utf-8") as handle:
+        print(f"[memory] {message}", file=sys.stderr)
+    except (OSError, ValueError):
+        pass
+
+
+def _index_name(memory_file: Path) -> str:
+    """Name an index with its project. Every index is called MEMORY.md, so the file
+    name alone made each message read the same."""
+    return f"{memory_file.parent.parent.name}/{memory_file.name}"
+
+
+def _trim_message(memory_file: Path, note: Dict[str, Any]) -> str:
+    """What the size limits did to an index, in one sentence for a person."""
+    name = _index_name(memory_file)
+    if "reason" in note:
+        return (f"WARNING: {name} is over its size limit and keeps every line, because {note['reason']}. "
+                "A session loads only the first part of it.")
+    moved = []
+    records = sum(len(found) for found in note["moved_to"].values())
+    if records:
+        moved.append(f"{records} pointer(s)")
+    if note["other_lines_moved"]:
+        moved.append(f"{note['other_lines_moved']} line(s) that are not pointers")
+    return f"{name} was full, so {' and '.join(moved)} moved to {', '.join(note['moved_to'])}"
+
+
+def _log_trim(memory_file: Path, note: Dict[str, Any]) -> None:
+    """Say on stderr, and in the truncation log, what the size limits did to an index.
+
+    Called only after the index was written, so an entry never describes a move that
+    did not reach the disk. ``note`` names the records that left and the archive
+    file each is in now, or the reason why nothing could leave.
+
+    The log append fails open, and the message is printed outside its guard: a log
+    that cannot be written is exactly when the message matters. Nothing hides a
+    repeated message, because a trim that happens often is worth seeing.
+    """
+    record = {
+        "event": "memory_index_not_trimmed" if "reason" in note else "memory_index_trimmed",
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "file": str(memory_file),
+        **note,
+    }
+    try:
+        log = truncation_log()
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")
     except (OSError, ValueError, TypeError):
         pass
-
-    # Outside the guard above — a logging failure is exactly when the
-    # human-visible warning matters most. Emitted whenever content was
-    # actually destroyed, NOT only when the destroyed lines were
-    # pointer-shaped: a discarded tail of plain prose is a real loss too, and
-    # gating on shape reproduced the silence this exists to end.
-    #
-    # There is no cross-call dedup. Suppressing a repeat is how a recurring
-    # loss in a long-lived process becomes permanently invisible after its
-    # first occurrence. The noise this once guarded against came from the
-    # phantom-newline bug, which is fixed at source in _trim_to_line_limit —
-    # so a warning now means content really was destroyed, and every
-    # occurrence deserves saying.
-    #
-    # Its own guard: print to a closed stderr raises BrokenPipeError, and an
-    # unguarded raise here would propagate out of a write that had ALREADY
-    # succeeded, turning a signal failure into a reported write failure.
-    if discarded:
-        try:
-            print(
-                f"[memory] WARNING: truncation discarded {len(discarded)} "
-                f"line(s), {pointers} pointer(s), from "
-                # Every project's index is named MEMORY.md, so .name alone
-                # made every warning read identically and the one
-                # human-visible channel unusable for acting on the loss.
-                f"{memory_file.parent.parent.name}/{memory_file.name}",
-                file=sys.stderr,
-            )
-        except (OSError, ValueError):
-            # OSError covers BrokenPipeError; ValueError covers writing to
-            # an already-CLOSED stream ('I/O operation on closed file'),
-            # which is not an OSError and would otherwise still escape.
-            pass
+    _warn(_trim_message(memory_file, note))
 
 
-def _trim_to_line_limit(combined: str) -> tuple:
-    """Trim to ``MEMORY_LINE_LIMIT``, returning (text, discarded_lines).
+def _index_lines(brief: str, content: str) -> List[str]:
+    """The lines of an index: the brief, one blank line and the content."""
+    return f"{brief.rstrip()}\n\n{content}".split("\n")
 
-    ``combined`` always ends in "\\n", so ``split`` yields a trailing "" that
-    is not a line of content. Counting it made a file already AT the limit
-    look over it, firing the trim and recording a phantom discard on every
-    inject for any full project.
 
-    Whenever ``discarded`` is non-empty the kept count is exactly
-    ``MEMORY_LINE_LIMIT`` by construction, so the caller does not need it
-    returned separately.
+def _index_text(lines: List[str]) -> str:
+    return "\n".join(lines) + "\n"
 
-    With no pinned block present ``partition_pinned`` returns the input
-    unchanged and the reassembly below is the identity, so the no-pin path is
-    byte-identical to the behaviour that predates binding records — by
-    construction rather than by care.
+
+def _lines_that_stay(lines: List[str]) -> Set[int]:
+    """Where the brief block and the pinned block stand. Neither ever leaves the index.
+
+    The pinned block is the one protection a record has that does not depend on its
+    age (rules/binding-memory-records.md): a lesson written after an irreversible
+    harm is old by the time it matters. The blank line below the brief stays with it,
+    because every run puts it back.
     """
-    lines = combined.split("\n")
-    # `while`, not `if`: a newline-terminated brief with no AI content ends in
-    # "\n\n", so split leaves TWO trailing empties and a single pop still left
-    # one behind to re-trigger the phantom trim.
-    while lines and lines[-1] == "":
-        lines.pop()
-
-    # The cut is positional, so the pinned block is lifted out of the
-    # evictable remainder first and put back afterwards. Without this a
-    # binding record competes for POSITION against the newest arrival, and
-    # position is the one axis on which a record written after an
-    # irreversible harm always loses: it is old by the time it matters.
-    pinned, evictable, anchor = partition_pinned(lines)
-    budget = max(0, MEMORY_LINE_LIMIT - len(pinned))
-
-    discarded: List[str] = []
-    if len(evictable) > budget:
-        discarded = evictable[budget:]
-        evictable = evictable[:budget]
-
-    evictable, char_discarded = _trim_to_char_limit(evictable, pinned, anchor)
-    discarded.extend(char_discarded)
-
-    # Clamped, so a block that sat in the doomed tail lands at the end of what
-    # survives rather than being relocated to the top of a file it never
-    # headed.
-    at = min(anchor, len(evictable))
-    lines = evictable[:at] + pinned + evictable[at:]
-
-    return "\n".join(lines) + "\n", discarded
+    pinned, _, at = partition_pinned(lines)
+    stays = set(range(at, at + len(pinned)))
+    if BRIEF_START_MARKER in lines and BRIEF_END_MARKER in lines:
+        stays.update(range(lines.index(BRIEF_START_MARKER), lines.index(BRIEF_END_MARKER) + 2))
+    return stays
 
 
-def _assembled_length(evictable: List[str], pinned: List[str], anchor: int) -> int:
-    """Characters the file will occupy once the pinned block is put back."""
-    at = min(anchor, len(evictable))
-    lines = evictable[:at] + pinned + evictable[at:]
-    return len("\n".join(lines)) + 1  # + the trailing newline
+def _entries_over_limit(lines: List[str], memory_dir: Path) -> List[Entry]:
+    """What has to leave ``lines`` for the index to fit, or IndexCannotFit.
 
-
-def _trim_to_char_limit(
-    evictable: List[str], pinned: List[str], anchor: int
-) -> tuple:
-    """Drop from the evictable tail until the file fits the CHARACTER budget.
-
-    The line cap above is the wrong dimension for the failure it is meant to
-    prevent. The harness truncates MEMORY.md on load at a CHARACTER budget, and
-    line count is uncorrelated with it: measured 2026-09-19, the live index was
-    150 lines -- comfortably inside the 195-line cap -- and 29,804 characters,
-    some 5,000 over. Its last 20 pointers reached no session at all, and the
-    line-capped trimmer had no way to see that, because nothing it counts had
-    moved. The same blind spot is recorded in lib/grip_doctor.py, which observed
-    a 195-line / 46k-character index being truncated.
-
-    The pinned block is never dropped here, for the same reason it is lifted out
-    of the positional cut: a binding record must not lose to volume. If pinned
-    content alone exceeded the budget this could not help, which is precisely why
-    rules/binding-memory.md caps that block at 1,200 characters.
+    Both limits count. The harness loads at most 200 lines and about 24.4 KiB of
+    characters, and the two are unrelated: on 2026-09-19 the live index was 150 lines
+    and 29,804 characters, and its last 20 pointers reached no session.
     """
-    if _assembled_length(evictable, pinned, anchor) <= MEMORY_CHAR_LIMIT:
-        return evictable, []
-    discarded: List[str] = []
-    while evictable and _assembled_length(evictable, pinned, anchor) > MEMORY_CHAR_LIMIT:
-        discarded.insert(0, evictable.pop())
-    return evictable, discarded
+    limits = Limits(lines=MEMORY_LINE_LIMIT, chars=MEMORY_CHAR_LIMIT)
+    return entries_to_move(lines, _lines_that_stay(lines), memory_dir, limits)
+
+
+def _fit_to_limits(brief: str, content: str, memory_dir: Path) -> Tuple[str, Dict[str, Any]]:
+    """The index to write, and a note for the log when its size limits changed it.
+
+    The lines that have no room are in an archive file before this returns, so a
+    crash leaves a duplicate and never a loss (lib/memory_index_archive.py). When
+    they cannot be archived, the index keeps every line and the note says why.
+    """
+    whole = _index_lines(brief, content)
+    lines = whole
+    try:
+        moved = _entries_over_limit(lines, memory_dir)
+        if moved and not any(map(links_to_archives, content.split("\n"))):
+            # The first lines to leave this index, so it has to say where they went. A
+            # link in the brief does not count, because the next brief replaces it.
+            lines = _index_lines(brief, f"{ARCHIVES_POINTER}\n\n{content}")
+            moved = _entries_over_limit(lines, memory_dir)
+        placed = archive(memory_dir, moved)
+    except IndexCannotFit as exc:
+        return _index_text(whole), {"reason": str(exc)}
+    except (OSError, LockTimeoutError) as exc:
+        return _index_text(whole), {"reason": f"its archive could not be written ({exc})"}
+    kept = without(lines, moved)
+    if not placed:
+        return _index_text(kept), {}
+    others = sum(1 for entry in moved if not entry.record and entry.text.strip())
+    return _index_text(kept), {"lines_kept": len(kept), "moved_to": placed, "other_lines_moved": others}
 
 
 def _read_memory_index(memory_file: Path) -> Optional[str]:
@@ -903,86 +864,69 @@ def _read_memory_index(memory_file: Path) -> Optional[str]:
         return None
 
 
-# A pointer line that a session wrote INSIDE the brief block: a bullet that
-# starts with a markdown link to a .md file, whatever follows the link.
-# strip_brief_section deletes the whole block on every save, so such a line
-# used to vanish with no message (GRIP#9327: on 2026-11-22 a pointer sat under
-# the Gen line). This is looser than _POINTER_RE on purpose. That pattern must
-# end after the link or an em or en dash, so it misses the " -- " separator the
-# live index uses, and a rescue errs toward keeping. The brief's own bullets
-# read "- [tag] text", with a space after the bracket, so they never match.
-_BLOCK_POINTER_RE = re.compile(r'^\s*- \[[^\]]+\]\([^)\s]+\.md(?:\s+"[^"]*")?\)')
-
-
 def _pointers_inside_brief(content: str) -> List[str]:
     """Every pointer line between the brief markers, in order, each once.
 
-    It scans the region strip_brief_section deletes, from the first START
-    marker to the first END marker, so the rescue and the strip agree."""
+    A session that wrote a pointer inside the block used to lose it with no message,
+    because every save replaces the whole block (GRIP#9327). The brief's own bullets
+    read "- [tag] text", with a space after the bracket, so they are never pointers.
+    This scans the region strip_brief_section deletes, from the first START marker to
+    the first END marker, so the rescue and the strip agree. Only a newline ends a line
+    here: splitlines also splits at U+2028, a form feed and six other characters, and
+    everything behind one was lost."""
     start_idx = content.find(BRIEF_START_MARKER)
     end_idx = content.find(BRIEF_END_MARKER)
     if start_idx == -1 or end_idx < start_idx:
         return []
     block = content[start_idx + len(BRIEF_START_MARKER):end_idx]
-    lines = (line.rstrip() for line in block.splitlines())
-    return list(dict.fromkeys(line for line in lines if _BLOCK_POINTER_RE.match(line)))
+    lines = (line.rstrip() for line in block.split("\n"))
+    return list(dict.fromkeys(line for line in lines if pointer_target(line)))
 
 
 def _keep_rescued_pointers(rescued: List[str], ai_content: str) -> str:
-    """``ai_content`` with every rescued pointer at its top, just below the new
-    END marker, where the bottom-first trim reaches it last. Any other copy of a
-    rescued pointer is dropped, so one copy stays. Skipping a pointer that was
-    already present instead lost both copies when that copy sat in the trimmed
-    tail (Codex on GRIP#9365). With nothing rescued the text is unchanged."""
+    """``ai_content`` with every rescued pointer at its top, just below the new END
+    marker. Any other copy of a rescued pointer is dropped, so one copy stays, and
+    the size limits then judge it by the age of its record like every other pointer.
+    With nothing rescued the text is unchanged."""
     if not rescued:
         return ai_content
     moved = set(rescued)
-    rest = [line for line in ai_content.splitlines() if line.rstrip() not in moved]
+    rest = [line for line in ai_content.split("\n") if line.rstrip() not in moved]
     return "\n".join(rescued + rest)
 
 
 def inject_into_memory(project_path: str, compact_brief: str) -> bool:
-    """Write compact brief into the project's memory/MEMORY.md."""
-    encoded = encode_project_path(project_path)
-    memory_dir = PROJECTS_DIR / encoded / "memory"
+    """Write the compact brief into the project's memory/MEMORY.md.
+
+    Returns True when the index was written. False means it is as it was before: it
+    could not be read or written, or another writer held its lock. The reason goes
+    to stderr.
+
+    The index is read, changed and written under the one lock every writer of it
+    takes, so a pointer another session adds in between is never discarded. When the
+    result is over a size limit, the pointers it has no room for move to an
+    archive file first (``_fit_to_limits``).
+    """
+    memory_dir = PROJECTS_DIR / encode_project_path(project_path) / "memory"
     memory_file = memory_dir / "MEMORY.md"
+    note: Dict[str, Any] = {}
 
-    # An index that exists but cannot be read is never rewritten.
-    existing = _read_memory_index(memory_file)
-    if existing is None:
-        return False
+    def _modify(existing: str) -> str:
+        # Replace the old brief, and keep every pointer written inside it.
+        rescued = _pointers_inside_brief(existing)
+        content = _keep_rescued_pointers(rescued, strip_brief_section(existing).strip("\n"))
+        text, trimmed = _fit_to_limits(compact_brief, content, memory_dir)
+        note.update(trimmed)
+        return text
 
-    # Strip any existing brief, keeping every pointer written inside it.
-    rescued = _pointers_inside_brief(existing)
-    ai_content = _keep_rescued_pointers(rescued, strip_brief_section(existing).strip())
-
-    # Combine: brief at top, AI content below
-    if ai_content:
-        combined = compact_brief + "\n\n" + ai_content + "\n"
-    else:
-        combined = compact_brief + "\n"
-
-    # Enforce line limit - trim from bottom of AI content if over
-    combined, discarded = _trim_to_line_limit(combined)
-
-    written = False
     try:
-        memory_dir.mkdir(parents=True, exist_ok=True)
-        locked_write(memory_file, combined)
-        written = True
-    except OSError:
-        written = False
-
-    # Logged ONLY after a write that reached disk. A failed write destroyed
-    # nothing — MEMORY.md is untouched — so an entry named
-    # "memory_index_truncated" carrying nonzero counts would describe a world
-    # that does not exist. A write_succeeded=false field was not enough: the
-    # event NAME and the counts still asserted a truncation. The caller
-    # already learns of the failure from the False return.
-    if discarded and written:
-        _log_truncation(memory_file, discarded, MEMORY_LINE_LIMIT)
-
-    return written
+        locked_read_modify_write(memory_file, _modify, reader=_read_memory_index)
+    except (OSError, LockTimeoutError) as exc:
+        _warn(f"WARNING: {_index_name(memory_file)} was not updated: {exc}")
+        return False
+    if note:
+        _log_trim(memory_file, note)
+    return True
 
 
 def format_rules_brief(
@@ -1112,12 +1056,14 @@ def _build_achievement_keywords(achievements: list) -> list:
     return kw
 
 
-def _run_inject(project_path: str, instance, achievements: list) -> None:
-    compact = format_compact_brief(instance, achievements)
-    if inject_into_memory(project_path, compact):
+def _run_inject(project_path: str, instance, achievements: list) -> bool:
+    """Update MEMORY.md and say on stderr whether that worked."""
+    injected = inject_into_memory(project_path, format_compact_brief(instance, achievements))
+    if injected:
         print("[MEMORY] Compact brief injected into MEMORY.md", file=sys.stderr)
     else:
         print("[MEMORY] Failed to inject into MEMORY.md", file=sys.stderr)
+    return injected
 
 
 def _run_write_rules(project_path: str, instance, achievements: list, kono_memories: list) -> None:
@@ -1166,11 +1112,13 @@ def main():
 
     print(format_brief(instance, achievements, kono_memories))
 
-    if parsed_args["inject_memory"]:
-        _run_inject(project_path, instance, achievements)
+    failed = parsed_args["inject_memory"] and not _run_inject(project_path, instance, achievements)
     if parsed_args["write_rules"]:
         _run_write_rules(project_path, instance, achievements, kono_memories)
-
+    if failed:
+        # /save judges this step by its exit code (grip_save._run), so an index that
+        # could not be updated must not leave it at 0.
+        sys.exit(1)
 
 
 if __name__ == "__main__":

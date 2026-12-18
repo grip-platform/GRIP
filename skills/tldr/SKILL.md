@@ -2,7 +2,6 @@
 name: tldr
 description: Ultra-compressed answer mode. Returns the load-bearing fact only, no setup, no narrative, no caveats unless safety-critical. Use when operator wants the answer NOW with zero ceremony.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-21
 user_invocable: true

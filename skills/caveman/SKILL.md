@@ -2,7 +2,6 @@
 name: caveman
 description: Compress Claude output to ~65-75% fewer tokens using caveman-style terse prose. All technical substance preserved. Code/API names never abbreviated. Use when V>> wants faster, cheaper responses.
 status: Active
-effort: low
 version: 1.0.0
 created: 2026-05-09
 user_invocable: true

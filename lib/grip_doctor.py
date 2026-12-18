@@ -26,7 +26,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from _compat import ensure_utf8_stdio
 from claude_dir import get_claude_dir
+from path_encoding import project_dir
 from telemetry_field_health import find_always_empty_fields
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -542,6 +544,23 @@ def check_hooks(claude_dir: Path) -> SubsystemCheck:
     return _finalise(name, score, f"{healthy}/{total} hooks healthy", findings)
 
 
+def _own_memory_index(claude_dir: Path) -> Optional[Path]:
+    """The memory index of this install's own project, or None when it has none.
+
+    Claude Code names a project's folder from the project's real path, and
+    path_encoding holds that rule. A name made by hand from '/' and '.' alone
+    is the install's whole path on Windows. No folder has that name, so the
+    check never found its own index there and graded the index written last
+    (GRIP#6821 part 19).
+
+    The folder is opened on disk and no names are compared, so the filesystem
+    decides whether two spellings are one folder. Claude Code can write a small
+    drive letter where Path.resolve gives a capital one.
+    """
+    own = project_dir(str(claude_dir.resolve()), claude_dir) / "memory" / "MEMORY.md"
+    return own if own.exists() else None
+
+
 def check_memory(claude_dir: Path) -> SubsystemCheck:
     """Check MEMORY.md: existence, size, staleness."""
     name = "Memory"
@@ -560,14 +579,15 @@ def check_memory(claude_dir: Path) -> SubsystemCheck:
     # fault in a new shape. Cross-machine clock skew makes it strictly worse,
     # since an index on a fast clock always sorts first AND always looks fresh.
     #
-    # But the active index does not need to be guessed at all. The slug encodes
-    # the path it belongs to (rules/path-portability.md), so this machine's own
-    # index is derivable rather than inferred. mtime remains only for the case
-    # where no slug matches, which is where a heuristic is the honest answer.
-    own_slug = str(claude_dir).replace("/", "-").replace(".", "-")
-    candidates = list(claude_dir.glob("projects/*/memory/MEMORY.md"))
-    mine = [p for p in candidates if p.parent.parent.name == own_slug]
-    project_paths = mine or sorted(candidates, key=_mtime_or_zero, reverse=True)
+    # But the active index does not need to be guessed at all. The folder's
+    # name encodes the path it belongs to (rules/path-portability.md), so this
+    # machine's own index is derivable rather than inferred, and
+    # _own_memory_index opens it. mtime remains only for an install with no
+    # folder under its own name, which is where a heuristic is the honest answer.
+    own = _own_memory_index(claude_dir)
+    project_paths = [own] if own is not None else sorted(
+        claude_dir.glob("projects/*/memory/MEMORY.md"), key=_mtime_or_zero, reverse=True
+    )
     memory_path = next((p for p in project_paths + [claude_dir / "MEMORY.md"] if p.exists()), None)
     if memory_path is None:
         return SubsystemCheck(
@@ -1014,4 +1034,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # The report's bars are not in cp1252. With the output captured on Windows,
+    # print() raised UnicodeEncodeError and the doctor ended with exit 1
+    # (measured 2026-12-07). The JSON form is ASCII and was never affected.
+    ensure_utf8_stdio()
     main()

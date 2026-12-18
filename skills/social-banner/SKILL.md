@@ -2,7 +2,6 @@
 name: social-banner
 description: Turn any source image into a platform-correct social banner (LinkedIn cover 1584x396 4:1 by default) using a deterministic ImageMagick+Pillow base, Nano Banana Pro (gemini-3-pro-image) generative recompose, and an in-context desktop+mobile verify mock. Use when the user asks to make/resize/improve a LinkedIn banner, cover image, profile header, or social banner.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /social-banner

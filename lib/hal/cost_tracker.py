@@ -128,6 +128,9 @@ _PRICING: dict[str, tuple[float, float, float, float]] = {
     # 4-tuple and is documented on the catalogue row instead. The >272K tier
     # (input+cache 2x, output 1.5x) IS representable and lives in
     # _REQUEST_TIERS below, keyed by this same dict's id.
+    # GPT-6.3 Astra, OpenAI pricing read 2026-12-13: Standard short requests
+    # through 272,000 prompt tokens. The whole-request long tier is below.
+    "gpt-6.3-astra":        (8.0,   40.0,  0.40,  10.0),
     "gpt-6.2-astra":        (8.0,   40.0,  0.40,  10.0),
     "gpt-6.2-sol":          (2.0,   10.0,  0.10,  2.50),
     # gpt-6-astra and gpt-5.6-sol/-terra/-luna (GRIP#9444): this file had no row
@@ -366,6 +369,15 @@ _PRICING: dict[str, tuple[float, float, float, float]] = {
     # pricing page, so it falls through to the loud unpriced default rather than a
     # fabricated number.
     "glm-5.3-flash":       (0.15,  0.50,  0.03,  0.0),
+    # OpenRouter starting routes and their matching direct surfaces, read
+    # 2026-12-13. Nested route ids stay distinct so another vendor route cannot
+    # inherit them. MiniMax publishes no universal cache-write rate: None is
+    # unknown, never a guessed charge. Qwen4 35B A3B is deliberately absent;
+    # its Darkbloom int4 price is not a generic model price.
+    "minimax/minimax-m4":   (0.80,  3.10,  0.05,  None),
+    "MiniMax-M4":           (0.80,  3.10,  0.05,  None),
+    "amazon/ergo-1.0":      (1.00,  3.00,  0.03,  1.25),
+    "amazon.ergo-1.0":      (1.00,  3.00,  0.03,  1.25),
     # Local (free)
     "local":               (0.0,   0.0,   0.0,   0.0),
 }
@@ -426,6 +438,7 @@ _REQUEST_TIERS: dict[str, tuple[tuple[int, tuple[float, float, float, float]], .
     # to the already-quoted short-context write rate (gpt-6-astra has the
     # SAME tier, undocumented here, since it predates this mechanism and this
     # PR does not touch its row).
+    "gpt-6.3-astra": ((272_000, (16.0, 60.0, 0.80, 20.0)),),
     "gpt-6.2-astra": ((272_000, (16.0, 60.0, 0.80, 20.0)),),
     "gpt-6.2-sol": ((272_000, (4.0, 15.0, 0.20, 5.0)),),
 }
@@ -501,14 +514,21 @@ def calculate_cost(
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
 ) -> float:
-    """Calculate USD cost for a single query, at the tier its prompt size reaches."""
+    """Calculate USD cost at the request's prompt tier.
+
+    A request that uses an unpublished cache-write rate raises instead of
+    returning an invented price. Other token classes remain calculable.
+    """
     prompt = input_tokens + cache_read_tokens + cache_creation_tokens
     pricing = _request_rates(model, prompt)
+    if cache_creation_tokens and pricing[3] is None:
+        raise ValueError(f"no published cache-write price for {model!r}")
     return (
         (input_tokens / 1_000_000) * pricing[0]
         + (output_tokens / 1_000_000) * pricing[1]
         + (cache_read_tokens / 1_000_000) * pricing[2]
-        + (cache_creation_tokens / 1_000_000) * pricing[3]
+        + ((cache_creation_tokens / 1_000_000) * pricing[3]
+           if pricing[3] is not None else 0.0)
     )
 
 

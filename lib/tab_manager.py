@@ -356,7 +356,9 @@ def _running_browsers_windows() -> list[str]:
     }
     result = subprocess.run(
         ["tasklist", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, timeout=10,
+        # It answers in the console's code page. Where a thin space groups digits ("12 345 K"),
+        # every line holds a byte that is not UTF-8, so a strict read would give nothing.
+        capture_output=True, text=True, errors="replace", timeout=10,
     )
     running: set[str] = set()
     for line in result.stdout.splitlines():

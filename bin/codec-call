@@ -68,8 +68,9 @@ def read_instance():
         if not idx_path.exists():
             return {}
         idx = json.loads(idx_path.read_text())
-        instances = idx.get("instances") or []
-        latest = instances[-1] if isinstance(instances, list) and instances else {}
+        # The newest entry by serialized_at, not the last one (GRIP#10181).
+        from next_step_block import select_latest_instance
+        latest = select_latest_instance(idx.get("instances")) or {}
         lineage = latest.get("lineage", {}) if isinstance(latest, dict) else {}
         return {
             "generation": lineage.get("generation", idx.get("generation", "?")),

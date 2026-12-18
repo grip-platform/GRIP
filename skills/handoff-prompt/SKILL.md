@@ -2,7 +2,6 @@
 name: handoff-prompt
 description: Generate a MINIMAL next-session continuation prompt (the specific next action + task/artifact pointers, <=400 chars) and auto-copy it to the system clipboard, so the operator pastes ONE line into the new session. Runs as the final step of /next and /save; also invocable standalone. Use for "/handoff-prompt", "copy the next-session prompt", "give me the paste-in resume line", or after /save when the resume line should be on the clipboard.
 status: Active
-effort: low
 version: 1.0.0
 user_invocable: true
 invocable_name: handoff-prompt

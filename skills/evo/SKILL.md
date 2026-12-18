@@ -2,7 +2,6 @@
 name: evo
 description: Fractal facet evolution engine. Re-analyses Claude Code's /insights facet files with GRIP context to calibrate friction metrics, detect false flags, and feed calibrated insights into the learning pipeline, genome, and CUBE.
 status: Active
-effort: medium
 version: 1.1.0
 triggers:
   - /evo

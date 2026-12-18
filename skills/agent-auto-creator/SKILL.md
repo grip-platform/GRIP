@@ -2,7 +2,6 @@
 name: agent-auto-creator
 description: Recursive meta-skill that detects workflow patterns and automatically generates Claude Code agent definitions. Use when user invokes /create-agent or patterns warrant new agent.
 status: Active
-effort: medium
 version: 1.1.0
 triggers:
   - /create-agent

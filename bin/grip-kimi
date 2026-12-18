@@ -114,4 +114,6 @@ if [[ ! "$_gw_health" =~ \"service\"[[:space:]]*:[[:space:]]*\"hal-gateway[\"/] 
   >&2 echo "[grip-kimi] route may fail until it is started. Start it, then retry in-session."
 fi
 
+# What kimi starts may be a project's Python, so GRIP's own UTF-8 mode ends here (GRIP#6821).
+if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
 exec kimi "$@"

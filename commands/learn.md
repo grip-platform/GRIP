@@ -70,11 +70,11 @@ candidates without closing that gap adds to a pile that is already mostly unreac
 - **B** recurs *despite* an existing memory or rule → the fix is **mechanical**, never
   another rule. Writing it down is what already failed. This is YSH at N=2.
 - **C** learned but unreachable → **compete for a scarce slot**. Computed free, with no
-  model at all, but the obvious fix is not available: `lib/unified_memory_brief.py:608` caps
+  model at all, but the obvious fix is not available: `lib/unified_memory_brief.py` caps
   the index at `MEMORY_LINE_LIMIT = 195` lines (pre-existing platform behaviour, not
   enforced by the mining tooling) and 137 are already used, so there is room for
   about **58 pointers against 343 unreachable records**. Reachability is rival — past the
-  cap, a pointer added is a pointer evicted. The useful output is a ranking of which
+  cap, a pointer added is a pointer archived. The useful output is a ranking of which
   lessons have earned a slot, not a pile of pointers that cannot fit.
 
 **This is the reason to run it before generating.** Adding candidates to a corpus whose

@@ -1,7 +1,6 @@
 ---
 name: optimizing-complexity
 description: Enforces algorithmic complexity awareness as a design principle. Flags O(n^2)+ patterns in code and requires documented justification. Use when writing, reviewing, or refactoring algorithms.
-effort: low
 status: Active
 version: 1.0.0
 triggers:

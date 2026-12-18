@@ -29,9 +29,12 @@ from pathlib import Path
 # is not itself changed by plan-v4, so importing it however sys.path finds
 # it carries none of D1's "wrong checkout" risk -- only settings_merge.py and
 # tree_sync_resolve.py, both edited in this PR, need the by-path discipline.
+# atomic_write.py is a sibling too. A checkout too old to have these two names
+# fails here at the import, before anything is written.
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+from atomic_write import read_bytes_with_new_tries, replace_with_new_tries  # noqa: E402
 from file_lock import FileLock  # noqa: E402
 
 #: Shell syntax that can trail a hook path but is never part of its identity.
@@ -362,6 +365,7 @@ def merge_settings(reference: dict, existing: dict) -> dict:
                 merged[key] = reference[key]
 
     _keep_operator_model_choice(merged, existing)
+    _keep_own_effort(merged, reference, existing)
     return merged
 
 
@@ -384,6 +388,28 @@ def _keep_operator_model_choice(merged: dict, existing: dict) -> None:
     chosen = {k: v for k, v in block.items() if _is_operator_env_choice(k)}
     if chosen:
         merged["env"] = {**merged.get("env", {}), **chosen}
+
+
+_EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL"
+
+
+def _keep_own_effort(merged: dict, shipped: dict, own: dict, was: str | None = "max") -> None:
+    """An owner's effort choices survive every merge, and each model they never set gets GRIP's level.
+
+    An entry under `modelSettings` stays whole. `/effort` saves a level in it, and `/effort auto` takes
+    the level out and leaves the entry, so a level the owner cleared never comes back.
+
+    GRIP stopped shipping CLAUDE_CODE_EFFORT_LEVEL on 2026-12-13, because it overrides every agent's own
+    level. The value GRIP last shipped goes. Any other is a choice, such as the medium that
+    `grip-tier pro` writes, and stays. An update knows GRIP's old value from the previous file. The
+    repair and the install have no previous file, so they take it to be max."""
+    if "modelSettings" in shipped:
+        models = merged["modelSettings"]
+        merged["modelSettings"] = {**models, **shipped["modelSettings"], **models}  # their order, their values
+    env = own.get("env")
+    level = env.get(_EFFORT_ENV) if isinstance(env, dict) else None
+    if level not in (None, was) and _EFFORT_ENV not in shipped.get("env", {}):  # while GRIP ships it, GRIP's wins
+        merged["env"][_EFFORT_ENV] = level
 
 
 # ============================================================================
@@ -412,8 +438,10 @@ _ABSENT = object()  # a key missing from one side -- mirrors tree_sync_resolve.p
 # that the /model picker and `/voice`/`/switch-models` rewrite wholesale.
 # Reuses USER_PRESERVED_KEYS rather than repeating permissions/language/model/
 # enabledPlugins/extraKnownMarketplaces, so the two lists cannot drift apart.
+# `/effort` saves the owner's pick under modelSettings, one model at a time, so
+# _keep_own_effort fills in the models they never set.
 SETTINGS_MACHINE_LOCAL_KEYS = USER_PRESERVED_KEYS | frozenset({
-    "verbose", "voice", "voiceEnabled", "switchModelsOnFlag",
+    "modelSettings", "verbose", "voice", "voiceEnabled", "switchModelsOnFlag",
 })
 
 # Keys config/settings.reference.json declares that GRIP_MANAGED_KEYS (the
@@ -431,7 +459,7 @@ SETTINGS_MANAGED_TOPLEVEL_KEYS = GRIP_MANAGED_KEYS | frozenset({
 # nothing in this repo has a principled opinion on this machine's theme.
 SETTINGS_LOCAL_ONLY_KEYS = frozenset({
     "_claudeMdExcludes_doc", "agentPushNotifEnabled", "autoContinueAtUsageLimit",
-    "crossSessionInbound", "enabledMcpjsonServers", "footerLinksRegexes",
+    "cleanupPeriodDays", "crossSessionInbound", "enabledMcpjsonServers", "footerLinksRegexes",
     "inputNeededNotifEnabled", "preferredNotifChannel", "remoteControlAtStartup",
     "skillListingBudgetFraction", "skipAutoPermissionPrompt", "skipWorkflowUsageWarning",
     "teammateMode", "theme", "todoFeatureEnabled", "worktree",
@@ -563,6 +591,7 @@ def compose_settings_three_way(base: dict, ours: dict, theirs: dict) -> tuple[di
         ours.get("permissions", {}), theirs.get("permissions", {}))
     merged["env"] = _compose_env_three_way(
         base.get("env", {}), ours.get("env", {}), theirs.get("env", {}))
+    _keep_own_effort(merged, theirs, ours, was=base.get("env", {}).get(_EFFORT_ENV))
     return merged, notes
 
 
@@ -613,6 +642,7 @@ def reconcile_settings(theirs: dict, ours: dict) -> tuple[dict, list[dict]]:
     merged["permissions"] = _merge_permissions_union_deny(
         ours.get("permissions", {}), theirs.get("permissions", {}))
     merged["env"] = _reconcile_env(theirs.get("env", {}), ours.get("env", {}))
+    _keep_own_effort(merged, theirs, ours)
     return merged, notes
 
 
@@ -663,7 +693,7 @@ def load_settings_overrides(claude_dir) -> dict:
     LAST by both composers. Gitignored; fails open like config/model-pin.local.json
     -- a missing or unreadable file means no overrides, never an error."""
     try:
-        data = json.loads(settings_overrides_path(claude_dir).read_text())
+        data = json.loads(read_bytes_with_new_tries(settings_overrides_path(claude_dir)))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -801,7 +831,7 @@ def _replace_if_unchanged(path: Path, expected: bytes, data: bytes) -> bool:
     write is still atomic on its own), but the composer's result can be
     silently overwritten and only self-heals on the next repair run."""
     with FileLock(path, sidecar=True, timeout=10):
-        if path.read_bytes() != expected:
+        if read_bytes_with_new_tries(path) != expected:
             return False
         mode = path.stat().st_mode & 0o7777
         handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".reconcile")
@@ -809,7 +839,7 @@ def _replace_if_unchanged(path: Path, expected: bytes, data: bytes) -> bool:
             with os.fdopen(handle, "wb") as out:
                 out.write(data)
             os.chmod(scratch, mode)
-            os.replace(scratch, path)
+            replace_with_new_tries(scratch, path)
         except BaseException:
             Path(scratch).unlink(missing_ok=True)
             raise
@@ -826,7 +856,7 @@ def _write_settings(path: Path, theirs: dict, overrides: dict, compose, *,
     below. Raises ReconcileRefused on a failed verify, or RuntimeError if the
     file will not settle within max_attempts."""
     for _ in range(max_attempts):
-        raw = path.read_bytes()
+        raw = read_bytes_with_new_tries(path)
         merged, notes = compose(json.loads(raw))
         merged = apply_settings_overrides(merged, overrides)
         problems = verify_composed_settings(merged, theirs, claude_dir)
@@ -861,9 +891,8 @@ def write_settings_three_way(path: Path, base: dict, theirs: dict, overrides: di
 
 
 def _load_json(path: Path) -> dict:
-    """Load and parse a JSON file."""
-    with open(path) as f:
-        return json.load(f)
+    """Load and parse a JSON file. From bytes, because JSON is UTF-8 whatever the code page here."""
+    return json.loads(read_bytes_with_new_tries(path))
 
 
 def _build_merged(settings_path: Path, reference: dict) -> dict:
@@ -881,10 +910,10 @@ def _write_atomic(path: Path, data: dict, backup: bool) -> None:
         shutil.copy2(path, path.with_suffix(".json.bak"))
     tmp_fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
-        with os.fdopen(tmp_fd, "w") as f:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, indent=2)
             f.write("\n")
-        os.replace(tmp_path, path)
+        replace_with_new_tries(tmp_path, path)
     except Exception:
         os.unlink(tmp_path)
         raise

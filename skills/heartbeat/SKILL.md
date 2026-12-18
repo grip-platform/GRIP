@@ -2,7 +2,6 @@
 name: heartbeat
 description: GRIP's autonomous learning pulse. Manage the periodic /evo + /learn pipeline that runs without human invocation.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - /heartbeat

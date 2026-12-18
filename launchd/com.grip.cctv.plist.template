@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- GRIP CCTV's capture app (apps/cctv, docs/cctv.md). `grip-cctv install` (lib/cctv/cli.py) replaces
+         __APP__ with the built app, __ROOT__ with the footage root, __CAMERA__ and __MIC__ with the device
+         names, __BITRATE__ with the video bitrate, __LOG_DIR__ with GRIP's log folder and __HOME__ with the
+         home folder, XML-escaped, then loads it into the GUI session with `launchctl bootstrap gui/<uid>`. -->
+    <key>Label</key>
+    <string>com.grip.cctv</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__APP__/Contents/MacOS/GRIPCCTV</string>
+        <string>--root</string>
+        <string>__ROOT__</string>
+        <string>--camera-name</string>
+        <string>__CAMERA__</string>
+        <string>--mic-name</string>
+        <string>__MIC__</string>
+        <string>--video-bitrate</string>
+        <string>__BITRATE__</string>
+    </array>
+
+    <!-- The camera and microphone permission prompts can only appear in the GUI (Aqua) session; GRIP's
+         Claude sessions run in launchd's Background session, where capture cannot be granted. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+
+    <!-- Always on: launchd restarts the app if it exits for any reason, at most once every ten seconds. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__LOG_DIR__/cctv-app.log</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG_DIR__/cctv-app.log</string>
+</dict>
+</plist>

@@ -3,7 +3,6 @@ name: mem
 description: OS memory projector — inspect, analyse, and converge system memory toward a stable fixed point. Integrates with HAL startup and HAL Council as always-on preflight. Uses the Banach fixed-point property — applying the operator to an already-healthy system is a noop.
 status: Active
 version: 1.0.0
-effort: low
 triggers:
   - "/mem"
   - "memory pressure"

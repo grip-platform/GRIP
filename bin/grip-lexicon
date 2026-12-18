@@ -9,6 +9,18 @@
   grip-lexicon expand [FILE]        defined terms -> English: the Rosetta view
   grip-lexicon normalise [--write]  put the LEXICON at its own fixed point
   grip-lexicon ledger --write|--check
+  grip-lexicon probe <slug> --candidate <path|ref:path|ref> [--out FILE]
+                                    the behaviour detent: a candidate text against its bank
+                                    (PASS / FAIL / INCONCLUSIVE / NOT MEASURED; exit 0, 1, 0, 3)
+  grip-lexicon probe --items FILE [--kernel FILE] | --card FILE
+                                    the KERN comprehension gate and its saved cards
+  grip-lexicon power [slug ...]     each behaviour bank's simulated false holds and power
+  grip-lexicon bank new <source-path> --source <commit> [--slug S] [--author SEAT]
+                    [--paraphraser SEAT] [--validators A,B,C] [--target 32] [--max-rounds 3]
+  grip-lexicon bank grow <slug>     one more author round, appended (ids continue)
+  grip-lexicon bank accept <slug> [--ablate]
+                                    write, grow and accept a behaviour bank, on free
+                                    outside seats only (eval/kern/README.md)
 
 Every subcommand takes --root, which defaults to the checkout this script lives
 in -- never the shared tree -- so a figure always describes the files you are

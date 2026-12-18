@@ -2,7 +2,6 @@
 name: meta-unused-skills-blocker
 description: Detect and archive skills with zero usage to reduce context bloat
 status: Active
-effort: medium
 auto_generated: true
 generation_date: 2026-02-14T17:20:34Z
 source_pattern: meta-unused_skills

@@ -2,7 +2,6 @@
 name: legal-ops
 description: GRASP-native legal operations catalogue — playbook-aware contract review, privacy triage, claims substantiation, diligence, IP first-pass, litigation intake, regulatory watch, and AI-governance triage, each closed by a signed legal receipt (deterministic citation floor + IDR decision record + memory-chain belief record). Absorbed from anthropics/claude-for-legal (Apache-2.0) with every honour-system control replaced by a deterministic gate or a signed record. Use for any contract, compliance, risk, or legal-document work.
 status: Active
-effort: medium
 version: 2.1.0
 integrates:
   - legal-mode

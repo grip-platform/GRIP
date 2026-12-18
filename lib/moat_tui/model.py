@@ -59,7 +59,7 @@ for _p in (str(_REPO_ROOT), str(_LIB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from lib.audit_chain import SIGNING_KEY_FILE, Verdict  # noqa: E402
+from lib.audit_chain import Verdict, _chain_signing_key_file  # noqa: E402
 from lib.idr_forest import (  # noqa: E402
     EXOGENOUS_ANCHOR_PATTERNS,
     Forest,
@@ -261,23 +261,28 @@ def resolve_paths(claude_dir: str | Path | None = None) -> MoatPaths:
     segment, so inside a Claude Code session the TUI would read a non-existent
     ``context-<sid>.jsonl``, get 0 nodes, and — because the shipped verifier calls
     an empty chain vacuously VERIFIED — render "0 records, VERIFIED": a fully
-    green screen over nothing. It also defends the worktree case, which has no
-    ``state/precog`` at all.
+    green screen over nothing.
+
+    By default a linked worktree reads its install's chains, where its records go,
+    and the HMAC key that seals their demo records (``lib.claude_dir.install_dir``).
+    Its council and prove-it folders never moved, so they stay with the worktree.
+    An explicit ``claude_dir`` is used as given for every path.
     """
     if claude_dir is None:
+        from lib.claude_dir import install_dir
         env = (os.environ.get("CLAUDE_DIR") or "").strip()
-        root = Path(env) if env else Path.home() / ".claude"
+        root = (Path(env) if env else Path.home() / ".claude").expanduser()
+        chain_root = install_dir(root)
     else:
-        root = Path(claude_dir)
-    root = root.expanduser()
-    precog = root / "state" / "precog"
+        root = chain_root = Path(claude_dir).expanduser()
+    precog = chain_root / "state" / "precog"
     return MoatPaths(
         root=root,
         idr=precog / "idr.jsonl",
         context=precog / "context.jsonl",
         context_head=precog / "context-HEAD.txt",
         council=root / "state" / "sovereign-council",
-        signing_key=root / "state" / "audit" / "audit-signing-key",
+        signing_key=chain_root / "state" / "audit" / "audit-signing-key",
         prove_it_dir=root / "state" / "prove-it",
     )
 
@@ -290,12 +295,12 @@ def key_present(paths: MoatPaths) -> bool:
     read-only intent and turns every live record BROKEN — indistinguishable from
     real tampering. False here means render "cannot verify, key absent".
 
-    Checks BOTH the pinned path and the one ``lib.audit_chain`` actually resolved
-    at import time (its ``SIGNING_KEY_FILE`` constant binds ``CLAUDE_DIR`` on
-    import, so a later env change does not move it). The verifier will use the
-    latter, so a green here must mean THAT file exists.
+    Checks BOTH the pinned path and the one the verifier reads
+    (``lib.audit_chain._chain_signing_key_file``: the install's key for a linked
+    worktree, and otherwise a constant that binds ``CLAUDE_DIR`` on import, so a
+    later env change does not move it). A green here must mean THAT file exists.
     """
-    for candidate in (paths.signing_key, SIGNING_KEY_FILE):
+    for candidate in (paths.signing_key, _chain_signing_key_file()):
         try:
             if not candidate.is_file() or candidate.stat().st_size == 0:
                 return False

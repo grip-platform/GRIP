@@ -2,7 +2,6 @@
 name: tab-manager
 description: Cross-platform browser tab management from the CLI. Snapshot, restore, search, close, and garbage-collect tabs across all running browsers. Protects RAM by enabling one-shot tab archival and instant recall.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/tabs"

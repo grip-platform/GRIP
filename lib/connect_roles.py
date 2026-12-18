@@ -39,8 +39,13 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import threading
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+
+# A stop or a veto that ended the run. It lives with the run's brakes, which a seat's spawn
+# also reads, and the meter and the conductor import it from here.
+from lib.run_brakes import Stopped  # noqa: F401
 
 ROLES = ("planner", "coder", "reviewer")
 BILLING_CLASSES = ("subscription", "membership", "free", "metered")
@@ -111,6 +116,9 @@ class Roles:
     repair_rounds: int
     #: Bounds per role and list prices per HAL address, for dictated HAL seats.
     dictated: dict = field(default_factory=dict)
+    #: The cap of a team run (run --team), which holds every metered call it makes:
+    #: the meeting, the coders and the reviewer. V>> 2026-12-14: 10 USD.
+    team_cap_micro: int = 0
 
 
 _SEAT_KEYS = frozenset(f.name for f in fields(Seat)) - {"role"}
@@ -130,9 +138,11 @@ def load_roles(path: Path | None = None) -> Roles:
     """Read the role file (``config/connect-roles.json`` by default)."""
     data = json.loads(Path(path or DEFAULT_ROLES).read_text(encoding="utf-8"))
     seats = {role: tuple(_seat(role, row) for row in data[role]) for role in ROLES}
-    return Roles(seats=seats, cap_micro=round(float(data["per_run_cap_usd"]) * MICRO),
+    cap = float(data["per_run_cap_usd"])
+    return Roles(seats=seats, cap_micro=round(cap * MICRO),
                  step_seconds={k: int(v) for k, v in data["step_seconds"].items()},
-                 repair_rounds=int(data["repair_rounds"]), dictated=dict(data.get("dictated") or {}))
+                 repair_rounds=int(data["repair_rounds"]), dictated=dict(data.get("dictated") or {}),
+                 team_cap_micro=round(float(data.get("team_run_cap_usd", cap)) * MICRO))
 
 
 # --- dictated seats ---------------------------------------------------------------
@@ -324,15 +334,18 @@ def explain(roles: Roles, *, unavailable=frozenset(), pinned=None) -> list:
 class Budget:
     """The run's spend ceiling, in micro-dollars.
 
-    A metered call reserves its worst case before it is sent, and the
-    reservation stands: the transports report no token counts, so nothing is
-    refunded on a guess. The bound holds where the vendor counts reasoning
-    tokens inside the output cap the call sends.
+    A metered call reserves its worst case before it is sent. A v1 seat's reservation
+    stands, because the v1 conductor never settles it to the usage its call reported.
+    A team run's meter (lib/connect_meter.py) settles a reservation to the
+    usage its provider reported, through adjust_micro, and keeps the worst case when the
+    usage is missing or unclear. The bound holds where the vendor counts reasoning tokens
+    inside the output cap the call sends.
     """
 
     def __init__(self, cap_micro: int) -> None:
         self.cap_micro = cap_micro
         self.reserved_micro = 0
+        self._lock = threading.Lock()  # a team run's coders reserve from parallel threads
 
     def reserve(self, seat: Seat, prompt_bytes: int) -> int:
         """Reserve one call's worst case, or raise BudgetRefused. Returns the reservation."""
@@ -341,9 +354,20 @@ class Budget:
                                 f"of {seat.max_in}")
         if seat.billing != "metered":
             return 0
-        cost = seat.worst_micro(prompt_bytes)
-        if self.reserved_micro + cost > self.cap_micro:
-            raise BudgetRefused(f"{seat.id}: a worst case of {cost} micro-USD would pass the cap "
-                                f"({self.reserved_micro} of {self.cap_micro} reserved)")
-        self.reserved_micro += cost
+        return self.reserve_micro(seat.id, seat.worst_micro(prompt_bytes))
+
+    def reserve_micro(self, who: str, cost: int) -> int:
+        """Reserve ``cost`` micro-USD for ``who``, or raise BudgetRefused. Safe across threads."""
+        with self._lock:
+            if self.reserved_micro + cost > self.cap_micro:
+                raise BudgetRefused(f"{who}: a worst case of {cost} micro-USD would pass the cap "
+                                    f"({self.reserved_micro} of {self.cap_micro} reserved)")
+            self.reserved_micro += cost
         return cost
+
+    def adjust_micro(self, delta: int) -> None:
+        """Settle a reservation by ``delta`` micro-USD once a call's real cost is known: a
+        negative delta releases what the call did not spend, and a positive one charges what
+        it spent beyond its reservation, past the cap if need be, because it is spent."""
+        with self._lock:
+            self.reserved_micro = max(0, self.reserved_micro + delta)

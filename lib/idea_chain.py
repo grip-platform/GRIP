@@ -75,7 +75,7 @@ if str(_REPO) not in sys.path:  # run as a script, lib/ is sys.path[0] and the r
 from lib import jcs  # noqa: E402
 from lib._compat import fcntl  # noqa: E402
 from lib.audit_chain import Verdict  # noqa: E402
-from lib.claude_dir import get_claude_dir  # noqa: E402
+from lib.claude_dir import get_claude_dir, install_dir  # noqa: E402
 from lib.idr_forest import (  # noqa: E402
     IdrForestError,
     add_idr,
@@ -145,11 +145,12 @@ def ledger_path(path: Path | str | None = None) -> Path:
 
     Resolved at call time, never at import, so a test or a worktree that sets
     CLAUDE_DIR later still writes where it means to (the trap that
-    ``lib.precog.idr._default_idr_path`` documents).
+    ``lib.precog.idr._default_idr_path`` documents). A linked worktree resolves
+    to its install's ledger (``lib.claude_dir.install_dir``).
     """
     if path:
         return Path(path)
-    return get_claude_dir() / "state" / "precog" / "ideas.jsonl"
+    return install_dir(get_claude_dir()) / "state" / "precog" / "ideas.jsonl"
 
 
 def root_fingerprint(text: str) -> str:

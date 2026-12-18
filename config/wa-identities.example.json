@@ -14,6 +14,18 @@
       "27000000000@s.whatsapp.net": "Example Teammate",
       "000000000000000000@g.us": "Example Teammate"
     },
+    "guest": {
+      "27000000000@s.whatsapp.net": "Example Guest"
+    },
+    "guest_profile": {
+      "Example Guest": {
+        "guest_name": "Example Guest",
+        "owner_name": "Example Owner",
+        "relationship": "close_friend",
+        "tone": "friendly",
+        "languages": ["zul_Latn", "xho_Latn"]
+      }
+    },
     "reply": {
       "Example Teammate": "27000000000@s.whatsapp.net"
     }

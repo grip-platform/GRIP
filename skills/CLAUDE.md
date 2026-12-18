@@ -1,6 +1,6 @@
 # Skills Directory
 
-341 skills organised by domain.
+346 skills organised by domain.
 
 ## Structure
 

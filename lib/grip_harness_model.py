@@ -26,7 +26,7 @@ import json
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -60,8 +60,10 @@ class ModelOption:
     provider: str    # e.g. "openai"
     model_id: str    # e.g. "gpt-4o"  — forwarded verbatim to gateway
     display: str     # e.g. "GPT-4o"  — via active_llm._resolve_display (reused)
-    available: bool  # keychain entry present on this machine
-    reason: str      # "keychain grip-openai present" | "keychain grip-openai MISSING"
+    available: bool  # credential present, harness wired, and model evidence verified
+    reason: str      # credential and model-evidence facts, never a routing guess
+    routable: bool = True
+    unverified: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +151,54 @@ def _default_providers_path() -> Path:
     return _grip_home() / "config" / "providers.yaml"
 
 
+def _evidence_field(raw: str) -> Optional[tuple[str, str]]:
+    """Parse one catalogue evidence line, keeping YAML handling in one place.
+
+    The four-space row indent is deliberate: an indented example inside a
+    description block must not become catalogue metadata. Whitespace around the
+    value and its case are not significant.
+    """
+    if not raw.startswith("    evidence_") or ":" not in raw:
+        return None
+    key, _, value = raw.strip().partition(":")
+    return key, value.strip().lower()
+
+
+def _unverified_addresses(catalogue_path: Path) -> set[str]:
+    """Read explicit account-Served/WORKING evidence without a PyYAML dependency.
+
+    Missing or unreadable catalogues, and legacy rows without evidence fields,
+    produce no guards. A provider credential proves neither account access to a
+    particular model nor a successful completion.
+    """
+    unverified: set[str] = set()
+    address: Optional[str] = None
+    evidence: dict[str, str] = {}
+
+    def flush() -> None:
+        if address and "unverified" in (
+                evidence.get("evidence_account_served", ""),
+                evidence.get("evidence_working", "")):
+            unverified.add(address)
+
+    try:
+        lines = catalogue_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return unverified
+    for raw in lines:
+        if raw.startswith("  - address:"):
+            flush()
+            address = raw.partition(":")[2].strip().strip("'\"") or None
+            evidence = {}
+            continue
+        field = _evidence_field(raw) if address else None
+        if field:
+            key, value = field
+            evidence[key] = value
+    flush()
+    return unverified
+
+
 # ---------------------------------------------------------------------------
 # Core: available_models
 # ---------------------------------------------------------------------------
@@ -163,10 +213,11 @@ def _provider_meta(prov: dict, harness: str, keychain_present) -> tuple:
 
 
 def _provider_model_rows(raw_providers: list, harness: str, keychain_present) -> list:
-    """Return a flat list of (provider_name, model_id, available, reason) tuples.
+    """Return (provider, model, available, credential reason, routable) rows.
 
     Single O(n+m) pass: per-provider metadata computed once, model expansion
     delegated to a separate helper so no nested loops live in one function.
+    Routing stays separate from credentials so the picker can explain both.
     """
     from itertools import chain
     cloud = [
@@ -175,7 +226,7 @@ def _provider_model_rows(raw_providers: list, harness: str, keychain_present) ->
     ]
     meta = [_provider_meta(p, harness, keychain_present) for p in cloud]
     return list(chain.from_iterable(
-        ((name, mid, present and compat, reason) for mid in p["models"])
+        ((name, mid, present and compat, reason, compat) for mid in p["models"])
         for p, (name, present, reason, compat) in zip(cloud, meta)
     ))
 
@@ -190,8 +241,9 @@ def _iter_options(raw_providers, harness, keychain_present, resolve_display):
             display=resolve_display(name, mid),
             available=avail,
             reason=reason,
+            routable=routable,
         )
-        for name, mid, avail, reason in rows
+        for name, mid, avail, reason, routable in rows
     ]
 
 
@@ -222,6 +274,18 @@ def available_models(
         return []
 
     options: List[ModelOption] = list(_iter_options(raw_providers, harness, keychain_present, _resolve_display))
+    unverified = _unverified_addresses(path.with_name("model_catalog.yaml"))
+    options = [
+        replace(
+            option,
+            available=False,
+            reason=(f"{option.reason}; UNVERIFIED account-Served and WORKING; "
+                    "explicit address only (a provider credential is not "
+                    "model-access evidence)"),
+            unverified=True,
+        ) if f"{option.provider}/{option.model_id}" in unverified else option
+        for option in options
+    ]
     options.sort(key=lambda o: not o.available)
     return options
 
@@ -350,14 +414,33 @@ def _is_default(opt: ModelOption, default_id: str) -> bool:
     return default_id in (opt.model_id, f"{opt.provider}/{opt.model_id}")
 
 
+def _key_missing(opt: ModelOption) -> bool:
+    """Read the credential fact without mistaking later evidence text for it."""
+    return opt.reason.split(";", 1)[0].endswith(" MISSING")
+
+
 def _why_unavailable(opt: ModelOption) -> tuple:
-    """(badge, note) for a row GRIP cannot use, in plain words."""
-    if opt.reason.endswith(" MISSING"):
-        entry = opt.reason[len("keychain "):-len(" MISSING")].strip() or "for this provider"
-        return ("no key", f"{opt.provider}/{opt.model_id} -- no API key: keychain entry "
-                          f"{entry} is not on this machine (store it with bin/grip-keyring install)")
-    return ("not wired", f"{opt.provider}/{opt.model_id} -- this harness is not wired "
-                         f"through GRIP's HAL gateway, so GRIP cannot route this model")
+    """(badge, note) preserving independent evidence, key, and routing states."""
+    address = f"{opt.provider}/{opt.model_id}"
+    badges: list[str] = []
+    facts: list[str] = []
+    if opt.unverified:
+        badges.append("unverified")
+        facts.append("UNVERIFIED account-Served and WORKING; explicit address only "
+                     "(a provider credential is not model-access evidence)")
+    if _key_missing(opt):
+        badges.append("no key")
+        credential = opt.reason.split(";", 1)[0]
+        entry = credential[len("keychain "):-len(" MISSING")].strip() or "for this provider"
+        facts.append(f"no API key: keychain entry {entry} is not on this machine "
+                     "(store it with bin/grip-keyring install)")
+    elif opt.unverified:
+        facts.append(opt.reason.split(";", 1)[0])
+    if not opt.routable or not badges:
+        badges.append("not wired")
+        facts.append("this harness is not wired through GRIP's HAL gateway, "
+                     "so GRIP cannot route this model")
+    return ", ".join(badges), f"{address} -- " + "; ".join(facts)
 
 
 def _menu_items(opts: List[ModelOption], default_id: str) -> list:
@@ -415,7 +498,7 @@ def _pick_from(harness: str, opts: List[ModelOption], default_id: str) -> Option
     import grip_tui_menu as tui
     items, cursor = _menu_items(opts, default_id), _resolve_cursor(opts, default_id)
     if _supports_ansi():
-        keyed = sum(1 for o in opts if not o.reason.endswith(" MISSING"))
+        keyed = sum(1 for o in opts if not _key_missing(o))
         verb, index = tui.run_menu(
             items, title=f"which model should {_harness_label(harness)} use?", cursor=cursor,
             subtitle=f"{len(opts)} models, {keyed} with a stored key", hint=_PICK_HINT)

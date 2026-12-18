@@ -2,7 +2,6 @@
 name: brainstorm-mode
 description: Routes ideation through divergent thinking with suspended criticism, with the operator in the loop at every phase gate through the /hitl family (/asking-users, /creating-wizards, /hitl-decision-matrix). Use when /mode brainstorm is active or /brainstorm-mode-orchestration is invoked.
 status: Active
-effort: medium
 version: 2.3.0
 triggers:
   - /mode brainstorm

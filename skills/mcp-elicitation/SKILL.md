@@ -2,7 +2,6 @@
 name: mcp-elicitation
 description: MCP servers requesting user input mid-execution via the `elicitation/create` protocol. Enables stateful multi-step wizards through grip-channel, grip-apps, grip-pair. Documents the pattern, the JSON-RPC surface, the three-action response model, and GRIP-specific integration checkpoints.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - mcp elicitation

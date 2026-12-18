@@ -3,6 +3,7 @@ name: security-healer
 description: Autonomous detection and remediation of security vulnerabilities (Dependabot alerts + code-level findings) across GRIP, HAL, and HAPPI. Detects -> triages -> remediates -> verifies -> opens a gated PR -> drives the AGORA/CI convergence loop. NEVER auto-merges without the exogenous gate (AGORA council PASS + required CI green). Reuses self-healing-ci's converge-per-issue architecture.
 model: opus
 effort: high
+effort_reason: "Repairs security faults. Not tested yet."
 tier: 2
 tools:
   - Read

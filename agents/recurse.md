@@ -3,6 +3,7 @@ name: recurse
 description: Recursive re-dispatch agent using CLU iterator pattern — evaluates result against criterion, re-dispatches with refined prompt until satisfied or depth exhausted
 model: sonnet
 effort: medium
+effort_reason: "Set by hand on 2026-03-31. Not tested yet."
 tier: 2
 tools:
   - Read

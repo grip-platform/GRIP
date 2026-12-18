@@ -4,7 +4,6 @@ description: Reconstructs the goal, approval and next step of the current sessio
 status: Active
 version: 1.0.1
 created: 2026-11-10
-effort: low
 allowed-tools: Bash(~/.claude/bin/grip-continue-card:*), Bash(echo:*)
 triggers:
   - /continue

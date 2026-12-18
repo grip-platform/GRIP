@@ -24,7 +24,10 @@ Public API::
 
 Every Gmail result is a GRASP receipt dict:
 ``{account, message_id, thread_id, date, from, subject, snippet}`` —
-deterministic pointers a skeptic can replay against the mailbox.
+deterministic pointers a skeptic can replay against the mailbox. A message
+receipt from ``gmail_thread`` also carries ``labels``, Gmail's labels on that
+message (``labelIds`` in gog's raw rows, ``labels`` in a flattened one). A
+search row names a thread and carries none.
 
 Failure semantics (Rule 17 — plain language):
 missing binary -> ``GogNotInstalledError("gog is not installed — brew install
@@ -234,6 +237,14 @@ def _headers_map(row: dict) -> dict[str, str]:
     }
 
 
+def _labels(row: dict) -> list[str]:
+    """Gmail's labels on one message, such as ``SPAM``, ``TRASH`` or ``DRAFT``, so a
+    caller can tell where a message sits and whether it was ever sent. Empty when
+    the row carries none."""
+    raw = row.get("labelIds") if isinstance(row.get("labelIds"), list) else row.get("labels")
+    return [str(label) for label in raw] if isinstance(raw, list) else []
+
+
 def _receipt(account: str, row: dict) -> dict:
     """Normalise one gog row (flattened or raw Gmail shape) into a receipt."""
     scalars = {k: v for k, v in row.items() if not isinstance(v, (dict, list))}
@@ -269,7 +280,8 @@ def gmail_search(account: str, query: str, max_results: int = 20) -> list[dict]:
 
 
 def gmail_thread(account: str, thread_id: str) -> dict:
-    """Fetch one thread with per-message receipts."""
+    """Fetch one thread with per-message receipts. Each receipt also carries the
+    message's Gmail ``labels``."""
     email = resolve_account(account)
     data = _run_gog(_build_argv(("gmail", "thread", "get"), email, thread_id), email)
     body = data if isinstance(data, dict) else {}
@@ -277,7 +289,7 @@ def gmail_thread(account: str, thread_id: str) -> dict:
     return {
         "account": email,
         "thread_id": thread.get("id") or thread_id,
-        "messages": [_receipt(email, m) for m in _rows(thread, ("messages",))],
+        "messages": [{**_receipt(email, m), "labels": _labels(m)} for m in _rows(thread, ("messages",))],
     }
 
 

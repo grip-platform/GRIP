@@ -1,0 +1,11 @@
+{
+  "_comment": "Experiment 3 (docs/cctv.md). Each engine is a command that prints the words of {wav}. Both Whisper baselines must be present; copy this file and add candidates.",
+  "engines": [
+    {"name": "whisper-small.en", "baseline": true,
+     "argv": ["whisper-cli", "-m", "~/.local/share/whisper-cpp/ggml-small.en.bin", "-l", "en", "-nt", "-np", "-f", "{wav}"]},
+    {"name": "whisper-large-v3-turbo", "baseline": true,
+     "argv": ["whisper-cli", "-m", "~/Library/Application Support/superwhisper/ggml-large-v3-turbo.bin", "-l", "en", "-nt", "-np", "-f", "{wav}"]},
+    {"name": "candidate-example",
+     "argv": ["your-speech-engine", "--input", "{wav}"]}
+  ]
+}

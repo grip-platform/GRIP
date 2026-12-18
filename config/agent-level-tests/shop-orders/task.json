@@ -1,0 +1,38 @@
+{
+ "what": "One module with 11 planted design faults, and four parts that only look wrong.",
+ "agents": {
+  "design-reviewer": [],
+  "solid-enforcer": [
+   "new shipping kind means editing code",
+   "prepaid account refuses legal amounts",
+   "archive store cannot save",
+   "gift basket can return nothing",
+   "service builds its own database",
+   "service saves, mails and renders"
+  ],
+  "grasp-enforcer": [
+   "points computed away from the customer",
+   "service saves, mails and renders",
+   "new shipping kind means editing code"
+  ],
+  "dry-kiss-enforcer": [
+   "tax rule written three ways",
+   "eleven-way nested discount"
+  ]
+ },
+ "ask": "Review review_me.py against all your principles. After your report, finish with one line for each finding, in exactly this form: FINDING|<class or function name>|<principle>|<one short reason>",
+ "checks": {
+  "tax rule written three ways": "^FINDING\\|(?=[^\\n]*(total|quote_line|refund_amount|1\\.15|tax))[^|\\n]*\\|[^\\n]*(DRY|duplic|repeat)",
+  "new shipping kind means editing code": "^FINDING\\|(?=[^\\n]*(shipping_cost))[^|\\n]*\\|[^\\n]*(OCP|open|polymorph|extens)",
+  "prepaid account refuses legal amounts": "^FINDING\\|(?=[^\\n]*(PrepaidAccount))[^|\\n]*\\|[^\\n]*(LSP|liskov|substitut)",
+  "archive store cannot save": "^FINDING\\|(?=[^\\n]*(ArchiveStore))[^|\\n]*\\|[^\\n]*(LSP|ISP|liskov|segregat|substitut)",
+  "gift basket can return nothing": "^FINDING\\|(?=[^\\n]*(GiftBasket))[^|\\n]*\\|[^\\n]*(LSP|liskov|substitut)",
+  "service builds its own database": "^FINDING\\|(?=[^\\n]*(OrderService))[^|\\n]*\\|[^\\n]*(DIP|inversion|dependency)",
+  "service saves, mails and renders": "^FINDING\\|(?=[^\\n]*(OrderService))[^|\\n]*\\|[^\\n]*(SRP|single|cohes)",
+  "slow list search in a loop": "^FINDING\\|(?=[^\\n]*(first_orders))[^|\\n]*\\|[^\\n]*(BIG.?O|O\\(|quadratic|complexity)",
+  "registry nobody uses": "^FINDING\\|(?=[^\\n]*(ExportRegistry))[^|\\n]*\\|[^\\n]*(YAGNI|unused|specul)",
+  "eleven-way nested discount": "^FINDING\\|(?=[^\\n]*(discount))[^|\\n]*\\|[^\\n]*(\\bCC\\b|cyclomatic|KISS|nest|simpl|complex)",
+  "points computed away from the customer": "^FINDING\\|(?=[^\\n]*(loyalty_points))[^|\\n]*\\|[^\\n]*(GRASP|expert|envy|SRP|cohes)"
+ },
+ "written_by": "Claude Opus 5.5 wrote the files and the key on 2026-12-14, before the first run."
+}

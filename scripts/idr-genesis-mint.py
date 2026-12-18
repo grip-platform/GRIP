@@ -33,7 +33,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from lib.claude_dir import get_claude_dir  # noqa: E402
+from lib.claude_dir import get_claude_dir, install_dir  # noqa: E402
 from lib.idr_genesis import (  # noqa: E402
     GENESIS_KIND,
     GenesisError,
@@ -48,7 +48,9 @@ EXIT_OK, EXIT_REFUSED = 0, 1
 
 
 def default_ledgers() -> dict[str, Path]:
-    base = get_claude_dir() / "state" / "precog"
+    # append_idr writes a worktree's record to its install's chain, so the check
+    # for an existing genesis has to read that same chain.
+    base = install_dir(get_claude_dir()) / "state" / "precog"
     return {"idr": base / "idr.jsonl", "context": base / "context.jsonl"}
 
 

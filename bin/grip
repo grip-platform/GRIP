@@ -312,7 +312,7 @@ GRIP_1M_MODEL="${GRIP_1M_MODEL:-default}"
 # as an option, suppressed the pin and printed a false diagnostic naming a
 # model the launch never had. "Unknown flag" was never an excuse for a flag
 # this code knows about. --model is here for the same reason, symmetrically.
-_GRIP_VALUE_FLAGS=" -p --print --betas --model "
+_GRIP_VALUE_FLAGS=" -p --print --betas --effort --model "
 
 # Which models actually have a 1M window. Source: platform.claude.com
 # /docs/en/build-with-claude/context-windows, re-read live 2026-09-23 — "Claude
@@ -392,6 +392,13 @@ _grip_opt_arg() {
     if [[ "$prev" == "--$want" ]]; then found=0; out=""; fi
     printf '%s' "$out"
     return "$found"
+}
+
+# True where CLAUDE_CODE_EFFORT_LEVEL is set, in the environment or in the settings file
+# that this launch reads. A model family exports it, and the Pro plan writes it.
+_grip_effort_pinned() {
+    if [[ -n "${CLAUDE_CODE_EFFORT_LEVEL:-}" ]]; then return 0; fi
+    grep -Eq '"CLAUDE_CODE_EFFORT_LEVEL"[[:space:]]*:' "${CLAUDE_DIR:-$HOME/.claude}/settings.json" 2>/dev/null
 }
 
 # Print the FIRST --<name> value for which <predicate> FAILS, and exit 0; exit 1
@@ -892,6 +899,18 @@ grip_handoff() {
     if [[ -n "$_inf_sid" ]]; then
         set -- --session-id "$_inf_sid" "$@"
     fi
+
+    # The main session runs at max effort (V>> 2026-12-13, GRIP#10639). No settings file
+    # can hold max for the current models. CLAUDE_CODE_EFFORT_LEVEL can, but it also
+    # overrides the level in every agent's own file, so the launch carries it. A caller's
+    # own --effort wins. Where that variable is set, Claude Code ranks it above the flag.
+    if ! _grip_opt_arg effort "$@" >/dev/null && ! _grip_effort_pinned; then
+        set -- --effort max "$@"
+    fi
+
+    # venv-utils.sh put this launcher's own Python into UTF-8 mode. That ends here: what
+    # the session starts may be a project's Python, not GRIP's (GRIP#6821).
+    if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
 
     if [[ "$want_beta" == 1 && "$want_model" == 1 ]]; then
         exec claude --betas "$GRIP_CONTEXT_1M_BETA" --model "$GRIP_1M_MODEL" "$@"
@@ -1399,6 +1418,8 @@ _harness_exec_directive() {
             >&2 echo "[grip] warning: $bin cannot take a reasoning-effort setting; launching at its default"
         fi
     fi
+    # The same end of GRIP's own UTF-8 mode as in grip_handoff (GRIP#6821).
+    if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
     if [[ -n "${_GRIP_CODEX_DIRECT_PROFILE:-}" ]]; then
         # The vendor credential rides ONLY on this exec line (env(1)), never in
         # the launcher's own environment. Set by _grip_codex_direct_env above.
@@ -2241,6 +2262,8 @@ cmd_fresh() {
                 if type is_first_run &>/dev/null && is_first_run; then
                     log_info "First run detected - starting onboarding..."
                     if [[ -x "$LIB_DIR/onboarding-wizard.sh" ]]; then
+                        # The wizard becomes Claude Code at its end, so see grip_handoff.
+                        if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
                         exec "$LIB_DIR/onboarding-wizard.sh"
                     fi
                 fi
@@ -3221,6 +3244,8 @@ cmd_auto() {
     if type is_first_run &>/dev/null && is_first_run; then
         log_info "First run detected - starting onboarding..."
         if [[ -x "$LIB_DIR/onboarding-wizard.sh" ]]; then
+            # The wizard becomes Claude Code at its end, so see grip_handoff.
+            if [[ -n "${GRIP_SET_PYTHONUTF8:-}" ]]; then unset PYTHONUTF8 GRIP_SET_PYTHONUTF8; fi
             exec "$LIB_DIR/onboarding-wizard.sh"
         fi
     fi

@@ -3,7 +3,6 @@ name: falsify-self
 description: GRIP self-falsification protocol. Catalogues performance claims, decomposes into testable implications (POPPER pattern), designs and runs falsification experiments, reports evidence grades, and feeds results into /evo genome fitness. The most important integrity feature — GRIP applying its own epistemology to itself.
 status: Active
 version: 1.1.0
-effort: high
 triggers:
   - /falsify-self
   - "falsify grip"

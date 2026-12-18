@@ -42,8 +42,16 @@ merge_settings_from_reference() {
     # Canonical smart merge via Python. There is deliberately no jq/copy
     # fallback: a degraded merge can erase mixed-group local hooks or install a
     # stale hook tree. Missing runtime support is safer as a visible failure.
-    local PYTHON
-    PYTHON="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo "")"
+    # GRIP's own resolver picks a Python that answers. On Windows the name python3
+    # belongs to the Microsoft Store: it is there, and it runs nothing (GRIP#10678).
+    # Sourced in a subshell only, so nothing that it exports reaches the caller. A
+    # layout without the resolver takes the name, as it always did.
+    local PYTHON resolver="$_GRIP_SETTINGS_MERGE_DIR/../scripts/lib/venv-utils.sh"
+    if [[ -f "$resolver" ]]; then
+        PYTHON="$(source "$resolver" && resolve_venv_python "${CLAUDE_DIR:-$HOME/.claude}/venv")" || PYTHON=""
+    else
+        PYTHON="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo "")"
+    fi
     local smart_merge="${_GRIP_SETTINGS_MERGE_DIR:-}/settings_merge.py"
     # Fall back to the install path only if the sibling copy is absent, so an
     # unusual layout still resolves the way it always did.

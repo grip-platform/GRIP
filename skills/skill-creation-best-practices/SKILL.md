@@ -2,7 +2,6 @@
 name: skill-creation-best-practices
 description: PARAMOUNT quality gate for ALL skill creation. Enforces Anthropic best practices and GRIP standards before any skill is created, whether proposed, auto-generated, or autonomously discovered. Use when creating, reviewing, or approving ANY skill.
 status: Active
-effort: high
 priority: PARAMOUNT
 version: 1.0.0
 created: 2025-12-29

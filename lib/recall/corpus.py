@@ -97,12 +97,67 @@ def _directories(root, kind):
     return [root]
 
 
+def _is_memory_index(name):
+    """A pointer file: MEMORY.md or a page it was compacted into, never a record."""
+    return name == "MEMORY.md" or name.startswith("MEMORY-archive")
+
+
 def _eligible(name, kind):
     if kind == "skill":
         return name == "SKILL.md"
-    if kind == "memory" and (name == "MEMORY.md" or name.startswith("MEMORY-archive")):
+    if kind == "memory" and _is_memory_index(name):
         return False
     return name.endswith(".md")
+
+
+_POINTER_RE = re.compile(r"^[ \t]*-[ \t]*\[([^\]]*)\]\(([^)]+)\)(.*)$", re.MULTILINE)
+
+
+def _pointer_files(memory_dir):
+    """Every MEMORY.md / MEMORY-archive page in `memory_dir`; never the records."""
+    if memory_dir is None:
+        return []
+    return [Path(e.path) for e in _entries(memory_dir)
+            if e.is_file(follow_symlinks=False) and _is_memory_index(e.name)]
+
+
+def _file_pointers(path):
+    """(title, target, hook) triples from one pointer file's ``- [title](target) hook`` lines."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [(m.group(1).strip(), m.group(2).strip(), m.group(3).strip())
+            for m in _POINTER_RE.finditer(text)]
+
+
+def _all_pointers(memory_dir):
+    """Every (title, target, hook) triple across every pointer file in `memory_dir`."""
+    return [triple for path in _pointer_files(memory_dir) for triple in _file_pointers(path)]
+
+
+def pointer_lines(memory_dir):
+    """Map each memory record's doc id to the pointer-line text of every pointer naming it.
+
+    A pointer is a ``- [title](target) hook`` line in MEMORY.md or a page it
+    was compacted into. Its line text is the title plus whatever follows the
+    link -- together the words a session actually read before following the
+    link, which is why both fold in, not the hook alone. The pointer files
+    themselves stay excluded from the index (`_eligible` above) -- only this
+    text is folded into the record they point at. A pointer aimed at a
+    private record, or at another pointer file, is collected here like any
+    other and simply never applied: `_update_store` only folds this text into
+    a doc_id it is about to insert, and neither of those is ever inserted."""
+    raw = {}
+    for title, target, hook in _all_pointers(memory_dir):
+        if not target:
+            continue
+        line = " ".join(part for part in (title, hook) if part)
+        if line:
+            raw.setdefault(_target(target, "memory"), []).append(line)
+    return {doc_id: list(dict.fromkeys(lines)) for doc_id, lines in raw.items()}
+
+
+def _fold_sha(fold_lines, doc_id):
+    lines = fold_lines.get(doc_id)
+    return digest(lines) if lines else None
 
 
 def scan_store(root, kind):
@@ -216,9 +271,17 @@ _DDL = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(id UNINDEXED, title, body, tokenize='porter unicode61')",
     "CREATE TABLE IF NOT EXISTS edges(src, dst, PRIMARY KEY(src,dst))",
     "CREATE TABLE IF NOT EXISTS link_refs(src, dst, PRIMARY KEY(src,dst))",
-    "CREATE TABLE IF NOT EXISTS source_state(id PRIMARY KEY, mtime_ns INTEGER, size INTEGER, root)",
+    "CREATE TABLE IF NOT EXISTS source_state(id PRIMARY KEY, mtime_ns INTEGER, size INTEGER, root, fold_sha)",
     "CREATE TABLE IF NOT EXISTS corpus_meta(key PRIMARY KEY, value)",
 )
+
+
+def _migrate(conn):
+    """Add fold_sha to a source_state table created before pointer folding existed."""
+    try:
+        conn.execute("ALTER TABLE source_state ADD COLUMN fold_sha")
+    except sqlite3.OperationalError:
+        pass
 
 
 def connect(db_path):
@@ -245,33 +308,34 @@ def _delete(conn, doc_id):
         conn.execute(f"DELETE FROM {table} WHERE {column}=?", (doc_id,))
 
 
-def _insert(conn, doc):
+def _insert(conn, doc, fold_text=()):
+    body = doc.body + "\n" + "\n".join(fold_text) if fold_text else doc.body
     conn.execute("INSERT INTO docs VALUES (?,?,?,?,?,?,?)",
                  (doc.id, doc.kind, doc.title, doc.mtime_ns, doc.size, doc.sha256, doc.superseded_by))
-    conn.execute("INSERT INTO docs_fts VALUES (?,?,?)", (doc.id, doc.title, doc.body))
+    conn.execute("INSERT INTO docs_fts VALUES (?,?,?)", (doc.id, doc.title, body))
     conn.executemany("INSERT OR IGNORE INTO link_refs VALUES (?,?)", [(doc.id, t) for t in doc.links])
 
 
-def _update_store(conn, kind, root, rows, old, seen):
-    """Re-read only the files of one store whose (mtime, size, root) stamp changed."""
+def _update_store(conn, kind, root, rows, old, seen, fold_lines):
+    """Re-read only the files of one store whose (mtime, size, root, fold) stamp changed."""
     for name, path, stat in rows:
         doc_id = PREFIXES[kind] + "/" + name
         seen.add(doc_id)
-        stamp = (stat.st_mtime_ns, stat.st_size, root)
+        stamp = (stat.st_mtime_ns, stat.st_size, root, _fold_sha(fold_lines, doc_id))
         if old.get(doc_id) == stamp:
             continue
         doc = read_doc(Path(path), doc_id, kind, stat)
         _delete(conn, doc_id)
         if not doc.private:
-            _insert(conn, doc)
-        conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?)", (doc_id, *stamp))
+            _insert(conn, doc, fold_lines.get(doc_id, ()))
+        conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?,?)", (doc_id, *stamp))
 
 
-def _update_sources(conn, roots, scanned):
+def _update_sources(conn, roots, scanned, fold_lines):
     old = {r[0]: tuple(r[1:]) for r in conn.execute("SELECT * FROM source_state")}
     seen = set()
     for kind, rows in scanned.items():
-        _update_store(conn, kind, str(getattr(roots, STORES[kind])), rows, old, seen)
+        _update_store(conn, kind, str(getattr(roots, STORES[kind])), rows, old, seen, fold_lines)
     for doc_id in old.keys() - seen:
         _delete(conn, doc_id)
         conn.execute("DELETE FROM source_state WHERE id=?", (doc_id,))
@@ -322,12 +386,14 @@ def _resolve_edges(conn):
 def refresh(db_path, roots) -> RefreshReport:
     scanned = scan(roots)
     vectors = store_vectors(roots, scanned)
+    fold_lines = pointer_lines(roots.memory_dir)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(db_path)) as conn, conn:
         for ddl in _DDL:
             conn.execute(ddl)
+        _migrate(conn)
         before = _document_stamps(conn)
-        _update_sources(conn, roots, scanned)
+        _update_sources(conn, roots, scanned, fold_lines)
         _resolve_edges(conn)
         after = _document_stamps(conn)
         conn.execute("INSERT OR REPLACE INTO corpus_meta VALUES ('sources',?)", (digest(vectors),))

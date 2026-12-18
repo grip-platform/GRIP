@@ -29,10 +29,14 @@ def _default_idr_path() -> Path:
     with, so a later override — a worktree session, a test's
     ``monkeypatch.setenv`` — silently kept writing to the ORIGINAL ledger
     (production, for every runtime caller). Same contract as
-    ``lib.idr_head._base_head_path``, which documents the same trap.
+    ``lib.idr_head._base_head_path``, which documents the same trap. A linked
+    worktree resolves to its install's chain (``lib.claude_dir.install_dir``):
+    ``state/`` is gitignored, so records written to a worktree's own copy are
+    lost with the worktree.
     """
+    from lib.claude_dir import install_dir
     return (
-        Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude"))
+        install_dir(Path(os.environ.get("CLAUDE_DIR", Path.home() / ".claude")))
         / "state" / "precog" / "idr.jsonl"
     )
 
@@ -186,8 +190,11 @@ _DOWNGRADE_DETAIL = {
         "config/grip.json idr.tenant_id so every call site picks it up"
     ),
     DOWNGRADE_UNPROVISIONED: (
-        "tenant_id={tenant!r} is configured but has no dual keypair on disk. "
-        "Fix: provision_tenant_pq_keys({tenant!r}), i.e. python -m "
+        "tenant_id={tenant!r} is configured, but no dual keypair is in {folder}. "
+        "If another folder on this machine holds the tenant's keys, run from that "
+        "install instead of provisioning here: provisioning again mints a second "
+        "identity that matches no published key. Only in the install that should "
+        "own the identity: provision_tenant_pq_keys({tenant!r}), i.e. python -m "
         "lib.aide.key_provisioning provision-pq {tenant}"
     ),
     DOWNGRADE_NO_CRYPTO: (
@@ -205,9 +212,22 @@ _announced: set[tuple[str, str | None]] = set()
 
 def _downgrade_detail(reason: str, tenant_id: str | None) -> str:
     """The operator-facing explanation for one downgrade reason."""
-    return _DOWNGRADE_DETAIL.get(reason, "reason={reason!r}").format(
-        tenant=tenant_id, reason=reason
-    )
+    template = _DOWNGRADE_DETAIL.get(reason, "reason={reason!r}")
+    folder = _key_folder(tenant_id) if "{folder}" in template else ""
+    return template.format(tenant=tenant_id, reason=reason, folder=folder)
+
+
+def _key_folder(tenant_id: str | None) -> str:
+    """The folder the signer searched for this tenant's keys, named in the message.
+
+    The message must never take the signer down, so a key module that cannot
+    answer (a test's stand-in, an unreadable checkout) is described in words.
+    """
+    try:
+        from lib.aide.key_provisioning import key_base
+        return str(key_base() / str(tenant_id or "<tenant>"))
+    except Exception:  # noqa: BLE001 -- a warning must never stop a signature
+        return "the tenant's key folder"
 
 
 def _announce_downgrade(reason: str, tenant_id: str | None) -> None:
@@ -338,8 +358,8 @@ def _demo_audit(entry_hash: str, reason: str) -> dict:
     """
     import hashlib as _h
     import hmac as _hmac
-    from lib.audit_chain import _ensure_signing_key
-    key = _ensure_signing_key()
+    from lib.audit_chain import _chain_signing_key_file, _ensure_signing_key
+    key = _ensure_signing_key(_chain_signing_key_file())
     return {
         "scheme": "hmac-sha256",
         "custody": CUSTODY_DEMO,

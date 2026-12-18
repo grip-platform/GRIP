@@ -2,7 +2,6 @@
 name: pre-flight-check
 description: Pre-flight environment and constraint check before implementation. Reduces wrong-approach friction by validating credentials, git state, and project constraints before writing code.
 status: Active
-effort: medium
 version: 1.0.0
 triggers:
   - "/preflight"

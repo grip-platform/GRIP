@@ -2,7 +2,6 @@
 name: activate-grip-tui
 description: TUI++ activation wizard with three-act structure (Identity → Capability → First Run). Use when /activate-grip invoked, fresh install detected (no .onboarded.json), or identity reset requested. Replaces skills/authenticating-with-claude with delight-first onboarding while preserving full schema parity.
 status: Active
-effort: high
 version: 1.3.0
 triggers:
   - /activate-grip
@@ -82,7 +81,7 @@ AskUserQuestion
   Question: "GRIP uses Claude for AI capabilities. Sign in to continue?"
   Header: "Auth"
   Options:
-    - "Sign in now"        → claude login
+    - "Sign in now"        → claude auth login
     - "Continue limited"   → some features will be unavailable
 ```
 

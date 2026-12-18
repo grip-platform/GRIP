@@ -45,8 +45,9 @@ KINDS = {
     "hypothesis": "hypothesis CONFIRMED",
     "ship": "CI-green ship",
     "sprint": "sprint converged",
+    "rehearsal": "rehearsal all-pass",
 }
-_TAG = {"pr": "PR", "hypothesis": "HYP", "ship": "SHIP", "sprint": "SPR"}
+_TAG = {"pr": "PR", "hypothesis": "HYP", "ship": "SHIP", "sprint": "SPR", "rehearsal": "REH"}
 
 # 16 single-width Block-Elements glyphs, one per hash nibble (alignment-safe).
 _GLYPHS = "▖▗▘▝▙▟▛▜▚▞▀▄▌▐░▒"

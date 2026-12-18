@@ -2,7 +2,6 @@
 name: onboarding-users
 description: Legacy onboarding skill. Now redirects to /activate-grip for unified authentication and identity setup. Maintained for backward compatibility.
 status: Active
-effort: low
 version: 2.2.0
 triggers:
   - /onboard

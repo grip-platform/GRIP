@@ -1,6 +1,6 @@
 # Agents Directory
 
-45 specialized agents for autonomous task execution.
+36 specialized agents for autonomous task execution.
 
 ## PARAMOUNT: Fractal Gate Compliance
 
@@ -42,41 +42,53 @@ agents/
 
 | Agent | Purpose | Trigger | Priority |
 |-------|---------|---------|----------|
-| **Safety/Enforcement (7)** | | | |
+| **Safety/Enforcement (6)** | | | |
 | `dry-kiss-enforcer` | DRY + KISS enforcement | Code edits | high |
 | `solid-enforcer` | SOLID principles | Code edits | high |
 | `grasp-enforcer` | GRASP responsibility | Code edits | high |
 | `yagni-enforcer` | Prevent over-engineering | Code edits | high |
 | `gentner-enforcer` | Structural mapping gate | Analogies | high |
-| `dependency-guardian` | Block wasteful reads | File operations | high |
 | `skill-graph-validator` | Circular dep detection | Skill creation | low |
-| **Efficiency (3)** | | | |
-| `file-read-optimizer` | Cache file reads | File operations | high |
-| `efficiency-auditor` | Workflow analysis | Periodic | medium |
+| **Efficiency (1)** | | | |
 | `direct-implementation` | Eliminate temp scripts | Implementation | medium |
-| **PR/Code (3)** | | | |
-| `pr-workflow` | PR creation | `/create-pr` | medium |
+| **PR/Code (2)** | | | |
 | `pr-analyzer` | PR review | PR opened | medium |
 | `markdown-expert` | Markdown linting | Invoked, or `/markdown-lint` | medium |
 | **Meta/RSI (3)** | | | |
 | `broly` | Multi-framework meta-agent | Complex tasks | high |
 | `rsi-orchestrator` | RSI loop orchestration | `/rsi` | high |
 | `sprint-loop-agent` | Autonomous sprint exec | Sprint issues | medium |
-| **Session (3)** | | | |
+| **Session (2)** | | | |
 | `context-refresh` | Mental model building | Session start | high |
-| `history-mining` | Search past sessions | `/remind-yourself` | medium |
 | `pair-worker` | Pair-mode task execution | `/pair` | medium |
-| **Specialised (3)** | | | |
+| **Specialised (4)** | | | |
 | `auth-debugging` | OAuth/OIDC debugging | Auth issues | low |
 | `project-onboarder` | New project setup | First session | low |
 | `epic-summariser` | Multi-issue sprint rollup | Sprint end | low |
-| **Maintenance (6, Gen 487)** | | | |
-| `worktree-reaper` | Clean stale worktrees | Post-MESH | low |
+| `ietf-list-monitor` | Explain new RATS and SCITT list mail (Read only) | On request | low |
+| **Maintenance (3, Gen 487)** | | | |
+| `worktree-reaper` | Remove old worktrees that hold no unsaved work | Post-MESH | low |
 | `genome-monitor` | Flag stalling genes | Post-/evo | low |
-| `kono-reaper` | Prune low-fitness memories | Post-/save | low |
-| `learning-janitor` | Deduplicate insights | Post-/learn | low |
-| `checkpoint-archiver` | Clean stale checkpoints | Session start | low |
-| `lesson-carousel` | Surface cross-session lessons | /recall | low |
+| `learning-janitor` | Report repeats in the learning log | Post-/learn | low |
+
+## Effort levels: the file names the level and the reason
+
+Claude Code runs an agent at the `effort` its file names. An agent that names none gets
+`CLAUDE_CODE_SUBAGENT_EFFORT` from `settings.json`. Beside `effort`, write one line that says why:
+
+```yaml
+effort: high
+effort_reason: "Judges code. Not tested yet."
+```
+
+- `low` is for an agent whose script does the work. An agent that judges, reads for somebody or
+  changes something starts at `high`.
+- `max` also needs `effort_until`, a date. `bin/grip-agent-levels` warns when that date is past.
+- `bin/grip-agent-levels` prints every level with its reason, and `--check` fails on a level that
+  has none. `tests/test_agent_levels.py` runs that check on every pull request.
+
+`bin/grip-agent-level-loop` tests the levels and proposes better ones. The rule, its brakes, the
+test results and the decisions are in `docs/agent-effort-levels.md`.
 
 ## Invoking Agents
 

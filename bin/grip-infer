@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Observation-only /infer CLI. No delivery, transport, model or network path."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from lib.interruption_inference import main  # noqa: E402
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

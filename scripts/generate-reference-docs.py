@@ -12,8 +12,10 @@ renderer understood) so they render on GitHub and highlight in editors.
 
 Single-source-of-truth alignment: counts come from lib/asset_counter.py's
 ``count_inventory()`` (the same counter scripts/grip-stats.sh and the
-doc-drift hook use, unified in PR #3285). The generator enumerates EXACTLY the
-globs that counter uses, so the docs can never diverge from the canonical count:
+doc-drift hook use, unified in PR #3285). The rows come from that counter's own
+file list, ``inventory_paths()``, so the docs can never diverge from the
+canonical count, and inside a checkout a file git does not track yet is left
+out of both (found by Codex on GRIP#10347):
 
   agents    asset_counter.AGENT_GLOB (agents/**/*.md, subfolders included, as
                          Claude Code loads them) minus NON_AGENT_FILES (CLAUDE.md
@@ -30,10 +32,13 @@ measurement behind them, so they are dropped rather than fabricated. Only
 fields that exist in the files are emitted (command description; agent
 name/model/tier/description from frontmatter).
 
-Usage:
-    python3 ~/.claude/scripts/generate-reference-docs.py            # write files
-    python3 ~/.claude/scripts/generate-reference-docs.py --check    # diff only, exit 1 if stale
-    python3 ~/.claude/scripts/generate-reference-docs.py --stdout   # print, don't write
+Usage, from the root of the checkout to regenerate:
+    python3 scripts/generate-reference-docs.py            # write files
+    python3 scripts/generate-reference-docs.py --check    # diff only, exit 1 if stale
+    python3 scripts/generate-reference-docs.py --stdout   # print, don't write
+
+Each run reads and writes the checkout the script itself sits in, so a run of a
+worktree's copy regenerates that worktree, and the output names the tree it wrote.
 """
 
 from __future__ import annotations
@@ -43,21 +48,32 @@ import re
 import sys
 from pathlib import Path
 
-_LIB = Path(__file__).resolve().parent.parent / "lib"
+# The checkout this script sits in. lib/ is taken from it too, so the code that
+# counts and the files it counts always come from one tree.
+#
+# This root was get_claude_dir(), which is $CLAUDE_DIR, else ~/.claude: the
+# SHARED tree, never a worktree, because nothing in GRIP exports CLAUDE_DIR for
+# one. Run from a worktree, the script read the shared tree's commands/ and
+# rewrote the shared tree's docs/COMMANDS.md, printed "wrote docs/COMMANDS.md",
+# and left the worktree's stale copy as it was (GRIP#10309). Honouring
+# $CLAUDE_DIR when set would not fix it: some installs export it from their
+# shell profile (scripts/blackbook-xp, docs/grip-home-migration.md).
+# hooks/doc-drift-hook.py made the same move for the same reason: write into the
+# tree that holds the work.
+GRIP_DIR = Path(__file__).resolve().parent.parent
+_LIB = GRIP_DIR / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 from asset_counter import (  # noqa: E402
-    AGENT_GLOB,
-    NON_AGENT_FILES,
     TIER_ORDER,
     agent_tier,
     count_agents_by_tier,
     count_inventory,
+    inventory_paths,
     refresh_readme_markers,
 )
-from claude_dir import get_claude_dir  # noqa: E402
 
-GRIP_DIR = get_claude_dir()
+
 def _version_from_claude_md() -> str:
     """Read the framework version from the CLAUDE.md header — the stated source.
 
@@ -206,29 +222,21 @@ def _extract_description(text: str) -> str:
 
 
 def collect_commands() -> list[tuple[str, str]]:
-    """Every commands/*.md (minus CLAUDE.md), matching count_inventory's glob.
+    """Every command count_inventory counts, from the counter's own file list.
 
-    A broken/foreign symlink still counts (the glob matches it) but cannot be
-    read, so it gets an honest placeholder rather than being silently dropped —
-    keeping the row count equal to the canonical command count.
+    That list leaves out what the count leaves out: a link whose target is gone
+    or outside the checkout, and, inside a checkout, a file git does not track
+    yet. Globbing here instead listed a new, unstaged command the count did not
+    hold, and the row-count check in render_commands stopped the run.
     """
-    rows: list[tuple[str, str]] = []
-    for f in sorted((GRIP_DIR / "commands").glob("*.md")):
-        if f.name == "CLAUDE.md":
-            continue
-        if not f.exists():  # broken symlink (e.g. an org-specific link to another machine)
-            rows.append((f.stem, "(unresolved symlink -- target outside this checkout)"))
-            continue
-        rows.append((f.stem, _extract_description(f.read_text(encoding="utf-8", errors="ignore"))))
-    return rows
+    return [(f.stem, _extract_description(f.read_text(encoding="utf-8", errors="ignore")))
+            for f in inventory_paths("commands", GRIP_DIR)]
 
 
 def collect_agents() -> list[tuple[str, str, str, str]]:
-    """Every agent file minus NON_AGENT_FILES, with count_inventory's AGENT_GLOB."""
+    """Every agent count_inventory counts, from the counter's own file list."""
     rows: list[tuple[str, str, str, str]] = []
-    for f in sorted((GRIP_DIR / "agents").glob(AGENT_GLOB)):
-        if f.name in NON_AGENT_FILES:
-            continue
+    for f in inventory_paths("agents", GRIP_DIR):
         text = f.read_text(encoding="utf-8", errors="ignore")
         fm = _read_frontmatter(text)
         name = fm.get("name") or f.stem
@@ -368,10 +376,11 @@ def main() -> int:
 
     for path, text in targets.items():
         path.write_text(text, encoding="utf-8")
-        print(f"wrote {path.relative_to(GRIP_DIR)} ({text.count(chr(10))} lines)")
-    # Keep the README's grip-stats markers in sync with the same counter.
-    if refresh_readme_markers():
-        print("refreshed README.md inventory markers")
+        print(f"wrote {path.relative_to(GRIP_DIR)} ({text.count(chr(10))} lines) in {GRIP_DIR}")
+    # Keep the README's grip-stats markers in sync with the same counter, in the
+    # same tree. With no argument the refresher resolves get_claude_dir() itself.
+    if refresh_readme_markers(GRIP_DIR):
+        print(f"refreshed README.md inventory markers in {GRIP_DIR}")
     return 0
 
 

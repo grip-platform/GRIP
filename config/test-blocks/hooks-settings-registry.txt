@@ -1,3 +1,4 @@
+tests/test_anti_drift_hook_reader.py
 tests/test_auto_memory_hook_project_dir.py
 tests/test_auto_ship_hooks.py
 tests/test_caveman_install_hook.py
@@ -7,6 +8,7 @@ tests/test_compaction_hooks.py
 tests/test_connector_registry.py
 tests/test_context_checkpoint_hook.py
 tests/test_context_gate_hook_approach.py
+tests/test_context_hook_checks_see_windows_paths.py
 tests/test_doc_drift_hook_counts.py
 tests/test_doc_drift_hook_encoding.py
 tests/test_doc_drift_hook_root.py
@@ -27,6 +29,9 @@ tests/test_hal_registry.py
 tests/test_hitl_quality_hook.py
 tests/test_hook_annotations_resolve_eagerly.py
 tests/test_hook_classification.py
+tests/test_hook_files_read_child_programs_as_utf8.py
+tests/test_hook_files_share_one_quality_violation_key.py
+tests/test_hook_files_that_can_refuse_read_child_programs_as_utf8.py
 tests/test_hook_linter_config_paths.py
 tests/test_hook_linter.py
 tests/test_hook_noise_regression.py
@@ -75,6 +80,7 @@ tests/test_settings_smart_merge.py
 tests/test_settings_synced_plugins_off.py
 tests/test_settings_validate.py
 tests/test_shared_tree_write_advisory_hook.py
+tests/test_side_note_hook.py
 tests/test_skill_usage_tracker_hook.py
 tests/test_ste_lint_hook.py
 tests/test_syntax_check_hook.py
